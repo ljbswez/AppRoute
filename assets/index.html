@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AppRoute · 应用代理</title>
+    <link rel="icon" href="/app.ico" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/ui.js"></script>
+  </head>
+  <body>
+    <div class="shell">
+      <aside>
+        <div class="brand"><span class="mark">↗</span>AppRoute</div>
+        <nav aria-label="主导航">
+          <button data-page="overview">◫　概览</button
+          ><button data-page="nodes">≋　节点与分组</button
+          ><button data-page="sources">◧　订阅</button
+          ><button data-page="diagnostics">◎　诊断</button>
+        </nav>
+        <button class="prefs" id="prefs">⚙　设置</button>
+      </aside>
+      <main>
+        <header>
+          <h1 id="title">概览</h1>
+          <div id="tools"></div>
+        </header>
+        <div id="content"></div>
+      </main>
+    </div>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="dialog" aria-labelledby="dialogTitle">
+      <div class="modalHead">
+        <h2 id="dialogTitle"></h2>
+        <button aria-label="关闭" id="dismiss">×</button>
+      </div>
+      <div id="dialogBody"></div>
+    </dialog>
+  </body>
+</html>

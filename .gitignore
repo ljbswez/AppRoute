@@ -1,0 +1,25 @@
+# Local environments and generated artifacts
+/.venv/
+/build/
+/dist/
+/release/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+*.spec
+*.log
+/vendor/*.exe
+/assets/app.ico
+
+# Local credentials and application state
+.env
+.env.*
+*.dpapi
+*.db
+*.db-*
+*.sqlite*
+*.pem
+*.key
+runtime.json
+clients.json
+native-host.json
