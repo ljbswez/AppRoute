@@ -15,6 +15,26 @@
 7. Gemini 网页使用独立 Chrome 配置，第一次需登录。在「设置」开启书签接管，打开扩展页，启用开发者模式并加载自动打开的 extension 文件夹。原 Chrome 中访问 Gemini 会转到专用窗口，扩展同步最多约 30 秒。受单位策略限制时直接从面板打开。
 8. 如 Gemini CLI 在 CC Switch 中选择了内网 API 网关，请求仍会去那个网关，Google 侧出口由网关决定。需要 Google 个人订阅时，请先在客户端切回 Google 官方登录。AppRoute 不修改提供商、凭据或套餐。使用代理仍取决于节点可达、客户端支持和 Google 服务可用性。
 
+## Antigravity CLI 提示 Eligibility Check / EOF
+
+先在概览确认总开关已恢复，Antigravity CLI 卡片显示「已验证 · JP」。点击该卡片的「打开」，或在 PowerShell 直接运行托管启动器。旧 Windows Terminal 进程中的新标签页也可能继承旧 PATH。
+
+```powershell
+# 查看输入 agy 时会启动哪个程序
+Get-Command agy -All | Select-Object CommandType, Source
+
+# 使用 AppRoute 的启动器，保留当前工作目录
+& "$env:LOCALAPPDATA\Programs\AppRoute\bin\agy.exe"
+```
+
+若首项仍是原版 `agy.exe`，请退出所有 Windows Terminal 窗口后从开始菜单重新打开。若托管启动器也报告 EOF，在「诊断」找到 Antigravity CLI 的入口端口，用下列命令检查报错中的地址。将 `<端口>` 替换为实际值。
+
+```powershell
+curl.exe --noproxy "-" --proxy "http://127.0.0.1:<端口>" --max-time 15 -sS -o NUL -w "%{http_code}" "https://www.googleapis.com/oauth2/v2/userinfo"
+```
+
+此请求没有携带登录凭据。收到 401 表示通过该入口连到了 Google。若出现 EOF 或超时，可在应用的「出口设置」中换用同组其他已验证节点重试。地区检测、Google 用户信息接口和登录后的模型调用是三个独立的检查。
+
 ## 安装、迁移与卸载
 
 节点和订阅通过当前 Windows 用户的 DPAPI 加密保存在 %LOCALAPPDATA%\AppRoute\Data。各应用拥有自己的回环端口。升级复用节点库和端口，端口被占用时重新分配，可在诊断查看。界面仅监听本机，托盘打开界面时传入会话令牌。诊断记录不保存订阅地址或节点密码。Core 使用当前用户数据目录内的临时运行配置，启动后移除。
