@@ -110,6 +110,39 @@ function status(a) {
           : "没有可用出口";
 }
 const when = (x) => (x ? new Date(x * 1000).toLocaleString() : "未记录");
+async function browserTabState() {
+  const link = $("#browserTab"),
+    info = $("#browserNetwork");
+  if (
+    !link ||
+    !state.handoff ||
+    !state.started ||
+    !state.apps.find((a) => a.id === "web")?.enabled
+  )
+    return;
+  const url = link.href;
+  link.removeAttribute("href");
+  info.textContent = "正在确认此浏览器配置的代理…";
+  try {
+    const reply = await chrome.runtime.sendMessage(
+      "obijjglojadaeochcbplkokehcpelkel",
+      { action: "status" },
+    );
+    if (
+      !reply?.active ||
+      !reply.ready ||
+      reply.port !== state.apps.find((a) => a.id === "web").port
+    )
+      throw Error(reply?.message || "尚无可用的浏览器代理出口。");
+    link.href = url;
+    info.textContent =
+      "此配置的 Gemini 及相关 Google 域名已使用所选出口，保留已有登录。";
+  } catch (error) {
+    info.textContent = error.message?.includes("。")
+      ? error.message
+      : "请在当前 Chrome 加载 AppRoute 扩展，或在设置中关闭浏览器分流以沿用现有网络。";
+  }
+}
 function render() {
   if (!state) return;
   document
@@ -149,9 +182,20 @@ function render() {
             " · " +
             (a.found ? "已检测到客户端" : "未检测到客户端") +
             '</div><div class="actions">' +
-            btn("launch:" + a.id, "打开") +
+            (a.id === "web"
+              ? '<a class="browserLink" id="browserTab" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">在当前浏览器打开</a>'
+              : btn("launch:" + a.id, "打开")) +
             btn("route:" + a.id, "出口设置") +
-            "</div></article>",
+            "</div>" +
+            (a.id === "web"
+              ? '<small id="browserNetwork">新标签页沿用当前浏览器的 Google 登录和网络。</small>'
+              : a.googleRegion
+                ? "<small>Google 匿名地区 · " + esc(a.googleRegion) + "</small>"
+                : "") +
+            (a.bypass
+              ? "<small>检测到其他代理设置的 agy 进程，请从此卡片打开新会话。</small>"
+              : "") +
+            "</article>",
         )
         .join("") +
       "</div>" +
@@ -163,6 +207,7 @@ function render() {
           btn("import", "导入节点", "primary") +
           "</div>"
         : "");
+    browserTabState();
   } else if (page === "nodes") {
     t.innerHTML =
       btn("import", "导入节点", "primary") + " " + btn("scan", "检测节点");
@@ -566,7 +611,7 @@ function settings() {
       (state.autostart ? "checked" : "") +
       '>登录 Windows 后启动</label><label class="switch"><input id="handoff" type="checkbox" ' +
       (state.handoff ? "checked" : "") +
-      ">从原 Chrome 书签转到 Gemini 专用窗口</label><small>首次使用需在 Chrome 扩展页开启开发者模式，选择「加载已解压的扩展程序」，选取打开的扩展目录。扩展同步可能需要 30 秒。</small>" +
+      ">让当前 Chrome 的 Gemini 及相关 Google 域名使用所选代理</label><small>新标签页保留已有登录。首次使用代理需在当前 Chrome 配置的扩展页启用开发者模式，加载打开的扩展目录。其他代理扩展或自动 PAC 已接管时，请使用浏览器原有的代理配置。</small>" +
       btn("ext", "打开扩展页与目录") +
       '<label class="switch"><input id="legacyPort" type="checkbox" ' +
       (state.legacy ? "checked" : "") +
@@ -590,7 +635,14 @@ function settings() {
   $("#boot").onchange = (e) =>
     run(() => cmd("startup", { enabled: e.target.checked }));
   $("#handoff").onchange = (e) =>
-    run(() => cmd("handoff", { enabled: e.target.checked }));
+    run(async () => {
+      try {
+        await cmd("handoff", { enabled: e.target.checked });
+      } finally {
+        await refresh();
+        e.target.checked = state.handoff;
+      }
+    });
 }
 async function run(fn) {
   if (busy) return;

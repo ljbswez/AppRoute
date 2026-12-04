@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import urllib.parse
+import webbrowser
 import winreg
 from pathlib import Path
 
@@ -60,6 +61,21 @@ def command(app, custom=""):
     return ""
 
 
+def unmanaged_agy(path, port):
+    expected = f"http://127.0.0.1:{port}"
+    for proc in psutil.process_iter(["name", "exe"]):
+        try:
+            if (proc.info["name"] or "").lower() == "agy.exe" and os.path.normcase(
+                proc.info["exe"] or ""
+            ) == os.path.normcase(path or ""):
+                env = {k.upper(): v for k, v in proc.environ().items()}
+                if env.get("HTTPS_PROXY", "").rstrip("/") != expected:
+                    return True
+        except (psutil.Error, OSError):
+            continue
+    return False
+
+
 def proxy_env(port, extra=""):
     env = os.environ.copy()
     if port:
@@ -104,6 +120,13 @@ def supported_web_url(value):
 
 
 def launch(app, db, web_url="https://gemini.google.com/app"):
+    if app == "web":
+        if not supported_web_url(web_url):
+            raise ValueError("仅允许打开 Gemini 的 HTTPS 地址")
+        if db.get("browser_routing") and db["started"] and db["apps"]["web"]["enabled"]:
+            raise ValueError("请在面板中打开，以确认当前浏览器的代理状态")
+        webbrowser.open_new_tab(web_url)
+        return
     opt = db["apps"][app]
     path = command(app, opt["path"])
     if not path:
@@ -112,25 +135,20 @@ def launch(app, db, web_url="https://gemini.google.com/app"):
     port = opt["port"] if route else 0
     args = [path]
     env = proxy_env(port, lan_target() if app == "gemini" else "")
-    if app == "web":
-        if not supported_web_url(web_url):
-            raise ValueError("仅允许打开 Gemini 的 HTTPS 地址")
-        if route:
-            args += [
-                f"--user-data-dir={DATA / 'GeminiBrowser'}",
-                "--disable-extensions",
-                "--disable-quic",
-                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                "--no-first-run",
-                f"--proxy-server=http://127.0.0.1:{port}",
-            ]
-        args.append(web_url)
-    elif app == "ide" and port:
+    if app == "ide" and port:
         for p in psutil.process_iter(["name", "exe"]):
             try:
                 if p.info["exe"] and os.path.normcase(
                     p.info["exe"]
                 ) == os.path.normcase(path):
+                    args_running = p.cmdline()
+                    if any(arg.startswith("--type=") for arg in args_running):
+                        continue
+                    if (
+                        f"--proxy-server=http://127.0.0.1:{port}" in args_running
+                        and p.environ().get("HTTPS_PROXY") == f"http://127.0.0.1:{port}"
+                    ):
+                        break
                     raise ValueError(
                         "请先完全退出 Antigravity IDE，再从原快捷方式或面板启动。"
                     )

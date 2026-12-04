@@ -1,9 +1,11 @@
 import argparse
 import contextlib
+import hashlib
 import hmac
 import http.client
 import json
 import shutil
+import socket
 import sys
 import threading
 import time
@@ -115,8 +117,26 @@ class Panel(BaseHTTPRequestHandler):
         self.result(200, answer)
 
 
+class PanelServer(ThreadingHTTPServer):
+    allow_reuse_address = False
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def listen(app):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Panel)
+    port = 0
+    try:
+        old = json.loads((app.store.dir / "runtime.json").read_bytes()).get("ui")
+        if type(old) is int and 1024 <= old <= 65535:
+            port = old
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        server = PanelServer(("127.0.0.1", port), Panel)
+    except OSError:
+        server = PanelServer(("127.0.0.1", 0), Panel)
     server.app = app
     app.uiport = server.server_port
     app.publish()
@@ -178,14 +198,23 @@ def main():
 
             def clear_integrations(d):
                 d.update(
-                    started=False, autostart=False, web_handoff=False, legacy_port=False
+                    started=False,
+                    autostart=False,
+                    web_handoff=False,
+                    browser_routing=False,
+                    legacy_port=False,
                 )
                 for app in d["apps"].values():
                     app["enabled"] = False
 
             store.edit(clear_integrations)
         return
-    mutex = win32event.CreateMutex(None, False, "Local\\AppRoute-" + USER_SID)
+    data_key = hashlib.sha256(
+        str(DATA.resolve()).casefold().encode("utf-8")
+    ).hexdigest()[:20]
+    mutex = win32event.CreateMutex(
+        None, False, "Local\\AppRoute-" + USER_SID + "-" + data_key
+    )
     if win32api.GetLastError() == 183:
         for _ in range(60):
             r = existing()

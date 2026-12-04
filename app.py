@@ -38,6 +38,9 @@ class App:
     def detect(self):
         d = self.store.snapshot()
         self.paths = {a: windows.command(a, o["path"]) for a, o in d["apps"].items()}
+        self.agy_bypass = windows.unmanaged_agy(
+            self.paths["agy"], d["apps"]["agy"]["port"]
+        )
         self.lan = windows.lan_target()
         atomic(self.store.dir / "clients.json", json.dumps(self.paths).encode())
 
@@ -54,7 +57,7 @@ class App:
             ui=self.uiport,
             token=self.token,
             lan=self.lan,
-            handoff=d["web_handoff"],
+            handoff=d.get("browser_routing", False),
             apps={
                 a: dict(
                     on=d["started"] and o["enabled"],
@@ -107,6 +110,13 @@ class App:
                     ready=bool(self.engine.target(a)),
                     node=n.get("name", ""),
                     country=n.get("country", ""),
+                    googleRegion=self.engine.google.get(i, ("", 0))[0]
+                    if a in ("agy", "ide")
+                    else "",
+                    bypass=a == "agy"
+                    and d["started"]
+                    and o["enabled"]
+                    and self.agy_bypass,
                     last=self.engine.observed.get(a, 0),
                 )
             )
@@ -127,7 +137,7 @@ class App:
             lan=self.lan,
             checking=bool(self.pending and not self.pending.done()),
             autostart=d["autostart"],
-            handoff=d["web_handoff"],
+            handoff=d.get("browser_routing", False),
             logs=self.logs,
             extension=str(ASSETS / "extension"),
             legacy=d.get("legacy_port", False),
@@ -447,12 +457,9 @@ class App:
                 self.engine.replace(proposed, remove)
                 self.publish()
             self.plan_refresh()
-        elif op in ("launch", "openWeb"):
-            a = "web" if op == "openWeb" else a
-            if op == "openWeb" and not (
-                db["started"] and db["web_handoff"] and db["apps"]["web"]["enabled"]
-            ):
-                raise ValueError("网页接管已关闭")
+        elif op == "launch":
+            if db["apps"][a]["enabled"] and not db["started"]:
+                raise ValueError("代理已暂停，请先恢复代理再从此入口打开")
             if db["started"] and db["apps"][a]["enabled"] and not self.engine.target(a):
                 raise ValueError("还没有符合条件的可用出口")
             windows.launch(a, db, b.get("url", "https://gemini.google.com/app"))
@@ -465,8 +472,11 @@ class App:
         elif op == "handoff":
             if b["enabled"]:
                 windows.native_host(True)
-            self.store.edit(lambda d: d.update(web_handoff=bool(b["enabled"])))
-            self.publish()
+            self.set_option(
+                lambda d: d.update(
+                    browser_routing=bool(b["enabled"]), web_handoff=False
+                )
+            )
         elif op == "startup":
             windows.startup(bool(b["enabled"]))
             self.store.edit(lambda d: d.update(autostart=bool(b["enabled"])))

@@ -111,6 +111,20 @@ class Routes(unittest.TestCase):
             e.refresh()
         self.assertEqual(e.current["web"], ids[1])
         self.assertIsNone(e.target("ide"))
+        self.store.edit(lambda d: d["apps"]["ide"].update(enabled=True))
+        e.current["ide"] = ids[0]
+        with (
+            patch.object(core, "probe", return_value=("JP", 10)),
+            patch.object(
+                core,
+                "google_region",
+                side_effect=lambda uid: "JP" if uid == ids[1] else "US",
+            ),
+        ):
+            e.refresh()
+            self.assertEqual(e.current["ide"], ids[1])
+            self.assertEqual(e.current["web"], ids[1])
+        self.store.edit(lambda d: d["apps"]["ide"].update(enabled=False))
         with patch.object(
             core, "probe", side_effect=lambda uid: ("JP" if uid == ids[2] else "US", 20)
         ):

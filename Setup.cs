@@ -9,7 +9,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 class Setup {
-    const string Product="AppRoute", Version="1.0.0", Manifest=".approute-files";
+    const string Product="AppRoute", Version="1.0.1", Manifest=".approute-files";
     const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AppRoute";
     static readonly string Parent=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs");
     static readonly string Target=Path.Combine(Parent,Product);
@@ -119,7 +119,7 @@ class Setup {
             if(remove && args.Contains("/confirmed")){
                 string parent=args.First(x=>x.StartsWith("/parent=")).Substring(8);
                 try{using(var p=Process.GetProcessById(int.Parse(parent))){p.WaitForExit(15000);}}catch(ArgumentException){}
-            }else if(!Quiet&&MessageBox.Show(remove?"卸载 AppRoute 并保留个人节点库？":"为当前 Windows 用户安装 AppRoute 1.0.0？\n\n"+Target,Product,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return 0;
+            }else if(!Quiet&&MessageBox.Show(remove?"卸载 AppRoute 并保留个人节点库？":"为当前 Windows 用户安装 AppRoute 1.0.1？\n\n"+Target,Product,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return 0;
             using(var mutex=new Mutex(false,@"Local\AppRouteSetup-"+System.Security.Principal.WindowsIdentity.GetCurrent().User.Value)){
                 if(!mutex.WaitOne(0))throw new IOException("已有安装或卸载任务正在运行");
                 try{if(remove)Uninstall();else Install();}finally{mutex.ReleaseMutex();}

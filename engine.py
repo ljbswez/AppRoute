@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import queue
+import re
 import secrets
 import select
 import shutil
@@ -296,6 +297,55 @@ class Core:
         finally:
             self.pool.put(channel)
 
+    def google_region(self, uid):
+        """Probe without an account. YouTube's anonymous client region is a hint
+        about Google's view of this exit, not an account eligibility decision."""
+        channel = self.pool.get()
+        try:
+            self.pick(channel, uid)
+            for host, path in (
+                ("www.googleapis.com", "/oauth2/v2/userinfo"),
+                ("www.youtube.com", "/"),
+            ):
+                conn = http.client.HTTPSConnection(
+                    "127.0.0.1", self.ports[channel], timeout=7
+                )
+                try:
+                    conn.set_tunnel(
+                        host,
+                        443,
+                        headers={"Proxy-Authorization": "Basic " + self.auth.decode()},
+                    )
+                    conn.request(
+                        "GET",
+                        path,
+                        headers={
+                            "Host": host,
+                            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36",
+                        },
+                    )
+                    r = conn.getresponse()
+                    if host == "www.googleapis.com":
+                        if r.status != 401:
+                            return ""
+                    elif r.status == 200:
+                        buf = b""
+                        while len(buf) < 512 * 1024:
+                            part = r.read(16384)
+                            if not part:
+                                break
+                            buf += part
+                            match = re.search(rb'"gl"\s*:\s*"([A-Z]{2})"', buf)
+                            if match:
+                                return match[1].decode("ascii")
+                finally:
+                    conn.close()
+            return ""
+        except (OSError, http.client.HTTPException, ValueError):
+            return ""
+        finally:
+            self.pool.put(channel)
+
     def close(self):
         if self.process and self.process.poll() is None:
             self.process.terminate()
@@ -318,6 +368,7 @@ class Engine:
         self.observed = {}
         self.bridges = {}
         self.verified = {}
+        self.google = {}
         self.closed = False
         self.generation = 0
         self.stopping = threading.Event()
@@ -375,6 +426,7 @@ class Engine:
             self.generation += 1
             self.current.clear()
             self.verified.clear()
+            self.google.clear()
 
     def target(self, app):
         with self.lock:
@@ -429,6 +481,19 @@ class Engine:
                     for i, r in ex.map(check, ids):
                         results[i] = r
 
+            def google_check(uid):
+                cached = self.google.get(uid)
+                if cached and cached[1] > time.monotonic():
+                    return cached[0]
+                region = core.google_region(uid)
+                with self.lock:
+                    if generation == self.generation:
+                        self.google[uid] = (
+                            region,
+                            time.monotonic() + (300 if region else 30),
+                        )
+                return region
+
             for app, ids in eligible.items():
                 group = db["groups"].get(options[app]["group"] or db["default"], {})
                 want = group.get("country", "")
@@ -438,14 +503,25 @@ class Engine:
                         return
                     chunk = ids[start : start + 3]
                     batch([i for i in chunk if i not in results])
-                    chosen = next(
-                        (
-                            i
-                            for i in chunk
-                            if results[i][0] and (not want or results[i][0] == want)
-                        ),
-                        None,
-                    )
+                    candidates = [
+                        i
+                        for i in chunk
+                        if results[i][0] and (not want or results[i][0] == want)
+                    ]
+                    if app in ("agy", "ide") or (
+                        app == "web" and db.get("browser_routing")
+                    ):
+                        chosen = next(
+                            (
+                                i
+                                for i in candidates
+                                if (region := google_check(i))
+                                and (not want or region == want)
+                            ),
+                            None,
+                        )
+                    else:
+                        chosen = next(iter(candidates), None)
                     if chosen:
                         break
                 with self.lock:

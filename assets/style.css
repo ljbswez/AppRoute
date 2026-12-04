@@ -480,3 +480,20 @@ dialog::backdrop {
 #table {
   overflow-x: auto;
 }
+.browserLink {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 14px;
+}
+.browserLink:hover {
+  text-decoration: underline;
+}
+.card > small {
+  display: block;
+  margin-top: 9px;
+}

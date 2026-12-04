@@ -1,22 +1,19 @@
 {
   "manifest_version": 3,
   "name": "AppRoute · Gemini",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minimum_chrome_version": "120",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApL/ZvtTEHqzZ9LtU3e8E4CZI97JkC2p1S98iDUm2Dil9UO4sk0z+GcB7gx9c4HvaPkw2ynHOItjWpQ6t87KgPAYjs1ZPhUrsOjFjXKAmqtTFUjuaS5zi/QU0ImwCAJ/527RtAXqxMHItPk4QJ94NHbqtFIBN8JUIx9oeAEpyqTQ9S9/opc4niEtL+gYqkMVAQEZQIYixgM7ZJjczO6pmMWA3LDI46FZU8LyBPU1xbc8effOGnb0sSkGBnuWYkFgu+K1gEmBjK4IjtJr8P1EH8UtdWwSVTOneAzTM14o5dcSPCqK8AX72ebl4Y/XC+JEnFO/gEsiedVbIRyjdwVoSZwIDAQAB",
   "permissions": [
     "nativeMessaging",
     "declarativeNetRequestWithHostAccess",
-    "alarms"
+    "alarms",
+    "storage",
+    "proxy"
   ],
   "host_permissions": ["https://gemini.google.com/*"],
   "background": {
     "service_worker": "worker.js"
   },
-  "web_accessible_resources": [
-    {
-      "resources": ["open.html"],
-      "matches": ["https://gemini.google.com/*"]
-    }
-  ]
+  "externally_connectable": { "matches": ["http://127.0.0.1/*"] }
 }

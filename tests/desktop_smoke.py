@@ -82,6 +82,7 @@ def main():
                     "--disable-gpu",
                     "--disable-background-networking",
                     "--disable-extensions",
+                    "--host-resolver-rules=MAP gemini.google.com ~NOTFOUND",
                     "--user-data-dir=" + str(profile),
                     "--remote-debugging-port=0",
                     base + "/#" + r["token"],
@@ -158,6 +159,54 @@ def main():
                     "getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()==='#101916'"
                 )
                 assert js("document.querySelectorAll('.card .appIcon').length===4")
+                assert js(
+                    "document.querySelector('#browserTab').target==='_blank' && document.querySelector('#browserTab').href==='https://gemini.google.com/app'"
+                )
+                panel_context = call("Target.getTargetInfo", {})["targetInfo"].get(
+                    "browserContextId"
+                )
+                # Use a local destination after checking the production URL above;
+                # the second tab should share the test profile's cookie jar.
+                call(
+                    "Runtime.evaluate",
+                    {
+                        "expression": "document.cookie='profilecheck=ok; SameSite=Lax';const link=document.querySelector('#browserTab');link.href='/style.css';link.click()",
+                        "userGesture": True,
+                    },
+                )
+                child = wait(
+                    lambda: next(
+                        (
+                            t
+                            for t in call("Target.getTargets", {})["targetInfos"]
+                            if t["type"] == "page" and t["url"] == base + "/style.css"
+                        ),
+                        None,
+                    )
+                )
+                assert child.get("browserContextId") == panel_context
+                targets = json.loads(
+                    urllib.request.urlopen(
+                        "http://127.0.0.1:" + cdp + "/json/list"
+                    ).read()
+                )
+                next_tab = next(t for t in targets if t["id"] == child["targetId"])
+                with connect(next_tab["webSocketDebuggerUrl"], proxy=None) as check:
+                    check.send(
+                        json.dumps(
+                            {
+                                "id": 1,
+                                "method": "Runtime.evaluate",
+                                "params": {
+                                    "expression": "document.cookie.includes('profilecheck=ok')",
+                                    "returnByValue": True,
+                                },
+                            }
+                        )
+                    )
+                    assert json.loads(check.recv(timeout=5))["result"]["result"][
+                        "value"
+                    ]
             print(
                 "installer extraction, packaged service, import UI, mobile width and dark mode passed",
                 flush=True,
