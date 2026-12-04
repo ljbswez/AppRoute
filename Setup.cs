@@ -9,7 +9,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 class Setup {
-    const string Product="AppRoute", Version="1.0.1", Manifest=".approute-files";
+    const string Product="AppRoute", Version="1.0.2", Manifest=".approute-files";
     const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AppRoute";
     static readonly string Parent=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs");
     static readonly string Target=Path.Combine(Parent,Product);
@@ -41,20 +41,48 @@ class Setup {
             File.WriteAllLines(Path.Combine(dest,Manifest),files);
         }
     }
-    static void RemoveOwned(string root){
+    static void RemoveOwned(string root,bool deferLocked=false){
         Plain(root);
         string marker=Path.Combine(root,Manifest);
         if(!File.Exists(marker))throw new IOException("目录中缺少安装清单");
         var dirs=new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var locked=new System.Collections.Generic.List<string>();
         foreach(string item in File.ReadAllLines(marker)){
             string full=Inside(root,item);
             for(string p=Path.GetDirectoryName(full);!p.Equals(root,StringComparison.OrdinalIgnoreCase);p=Path.GetDirectoryName(p)){Plain(p);dirs.Add(p);}
-            Plain(full);File.Delete(full);
+            Plain(full);
+            try{if(File.Exists(full))File.Delete(full);}
+            catch(UnauthorizedAccessException){if(!deferLocked)throw;locked.Add(item);}
+            catch(IOException err){
+                int code=err.HResult&65535;
+                if(!deferLocked||(code!=32&&code!=33))throw;
+                locked.Add(item);
+            }
         }
         foreach(string dir in dirs.OrderByDescending(x=>x.Length))
             if(Directory.Exists(dir)&&!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
+        if(locked.Count>0){File.WriteAllLines(marker,locked);return;}
         File.Delete(marker);
         if(!Directory.EnumerateFileSystemEntries(root).Any())Directory.Delete(root);
+    }
+    static void CleanUpgradeBackups(string added){
+        using(var k=Registry.CurrentUser.OpenSubKey(Key,true)){
+            if(k==null)return;
+            var pending=new System.Collections.Generic.List<string>((string[])k.GetValue("PendingBackups",new string[0]));
+            if(added!=null)pending.Add(added);
+            var remaining=new System.Collections.Generic.List<string>();
+            foreach(var id in pending.Distinct()){
+                Guid guid;
+                if(!Guid.TryParseExact(id,"N",out guid))continue;
+                string path=Inside(Parent,"AppRoute-backup-"+guid.ToString("N"));
+                string manifest=Path.Combine(path,Manifest);
+                if(!File.Exists(manifest))continue;
+                RemoveOwned(path,true);
+                if(File.Exists(manifest))remaining.Add(id);
+            }
+            if(remaining.Count>0)k.SetValue("PendingBackups",remaining.ToArray(),RegistryValueKind.MultiString);
+            else k.DeleteValue("PendingBackups",false);
+        }
     }
     static void AppCommand(string command){
         var p=Process.Start(new ProcessStartInfo(Path.Combine(Target,"AppRoute.exe"),command){UseShellExecute=false});
@@ -74,7 +102,8 @@ class Setup {
         bool upgrade=Directory.Exists(Target);
         if(upgrade&&!File.Exists(Path.Combine(Target,Manifest)))throw new IOException("安装位置已被其他文件占用");
         string stage=Path.Combine(Parent,"AppRoute-stage-"+Guid.NewGuid().ToString("N"));
-        string old=Path.Combine(Parent,"AppRoute-backup-"+Guid.NewGuid().ToString("N"));
+        string backupId=Guid.NewGuid().ToString("N");
+        string old=Path.Combine(Parent,"AppRoute-backup-"+backupId);
         try{
             Extract(stage);
             if(upgrade){AppCommand("--stop");Directory.Move(Target,old);}
@@ -92,7 +121,7 @@ class Setup {
                 if(Directory.Exists(old)&&!Directory.Exists(Target))Directory.Move(old,Target);
                 throw;
             }
-            if(upgrade)RemoveOwned(old);
+            CleanUpgradeBackups(upgrade?backupId:null);
         }finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
     }
     static void Uninstall(){
@@ -101,6 +130,7 @@ class Setup {
         AppCommand("--unregister");
         Shortcut(true);
         RemoveOwned(Target);
+        CleanUpgradeBackups(null);
         Registry.CurrentUser.DeleteSubKeyTree(Key,false);
     }
     [STAThread]static int Main(string[] args){
@@ -119,7 +149,7 @@ class Setup {
             if(remove && args.Contains("/confirmed")){
                 string parent=args.First(x=>x.StartsWith("/parent=")).Substring(8);
                 try{using(var p=Process.GetProcessById(int.Parse(parent))){p.WaitForExit(15000);}}catch(ArgumentException){}
-            }else if(!Quiet&&MessageBox.Show(remove?"卸载 AppRoute 并保留个人节点库？":"为当前 Windows 用户安装 AppRoute 1.0.1？\n\n"+Target,Product,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return 0;
+            }else if(!Quiet&&MessageBox.Show(remove?"卸载 AppRoute 并保留个人节点库？":"为当前 Windows 用户安装 AppRoute 1.0.2？\n\n"+Target,Product,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return 0;
             using(var mutex=new Mutex(false,@"Local\AppRouteSetup-"+System.Security.Principal.WindowsIdentity.GetCurrent().User.Value)){
                 if(!mutex.WaitOne(0))throw new IOException("已有安装或卸载任务正在运行");
                 try{if(remove)Uninstall();else Install();}finally{mutex.ReleaseMutex();}

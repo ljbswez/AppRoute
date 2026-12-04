@@ -320,7 +320,7 @@ class App:
             return self.import_preview(b)
         if op == "commit":
             self.commit(b["ticket"], b["ids"])
-        elif op == "pickFile":
+        elif op in ("pickFile", "pickDirectory"):
             import tkinter as tk
             from tkinter import filedialog
 
@@ -328,6 +328,15 @@ class App:
             root.withdraw()
             root.attributes("-topmost", True)
             try:
+                if op == "pickDirectory":
+                    return {
+                        "path": filedialog.askdirectory(
+                            parent=root,
+                            mustexist=True,
+                            title="选择 CLI 工作目录",
+                            initialdir=str(Path.home()),
+                        )
+                    }
                 return {
                     "path": filedialog.askopenfilename(
                         parent=root,
@@ -462,7 +471,9 @@ class App:
                 raise ValueError("代理已暂停，请先恢复代理再从此入口打开")
             if db["started"] and db["apps"][a]["enabled"] and not self.engine.target(a):
                 raise ValueError("还没有符合条件的可用出口")
-            windows.launch(a, db, b.get("url", "https://gemini.google.com/app"))
+            windows.launch(
+                a, db, b.get("url", "https://gemini.google.com/app"), b.get("directory")
+            )
         elif op == "path":
             p = b.get("path", "")
             if p and not windows.command(a, p):

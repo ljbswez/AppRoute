@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import webbrowser
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import psutil
@@ -182,6 +183,9 @@ def main():
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--unregister", action="store_true")
     args = parser.parse_args()
+    launch_request = {"op": "launch", "app": args.launch}
+    if args.launch in ("gemini", "agy"):
+        launch_request["directory"] = str(Path.cwd())
     if args.stop or args.unregister:
         r = existing()
         if r:
@@ -220,7 +224,7 @@ def main():
             r = existing()
             if r:
                 if args.launch:
-                    remote(r, {"op": "launch", "app": args.launch})
+                    remote(r, launch_request)
                 elif not args.tray:
                     open_panel(r)
                 return
@@ -249,7 +253,7 @@ def main():
         icon.run_detached()
         if args.launch:
             app.refresh()
-            app.action({"op": "launch", "app": args.launch})
+            app.action(launch_request)
         elif not args.tray:
             open_panel(app.runtime())
         app.done.wait()

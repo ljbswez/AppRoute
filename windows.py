@@ -12,6 +12,10 @@ from pathlib import Path
 import psutil
 import pythoncom
 import win32com.client
+import win32api
+import win32con
+import win32profile
+import win32security
 
 from storage import ASSETS, DATA, INSTALL, atomic
 
@@ -76,8 +80,8 @@ def unmanaged_agy(path, port):
     return False
 
 
-def proxy_env(port, extra=""):
-    env = os.environ.copy()
+def proxy_settings(port, extra=""):
+    env = {}
     if port:
         for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "GRPC_PROXY"):
             env[k] = f"http://127.0.0.1:{port}"
@@ -86,6 +90,73 @@ def proxy_env(port, extra=""):
         env["NO_PROXY"] = ",".join(bypass)
         env["NO_GRPC_PROXY"] = env["NO_PROXY"]
     return env
+
+
+def proxy_env(port, extra=""):
+    return {**os.environ, **proxy_settings(port, extra)}
+
+
+# The launch data travels in the process environment so a directory or executable
+# name never becomes PowerShell source. The user's normal profile runs first.
+CLI_COMMAND = """& {
+    $launch = ConvertFrom-Json -InputObject $env:APPROUTE_CLI_LAUNCH
+    Remove-Item -LiteralPath Env:APPROUTE_CLI_LAUNCH
+    if ($launch.directory) { Set-Location -LiteralPath $launch.directory -ErrorAction Stop }
+    $target = $launch.custom
+    if (-not $target) {
+        $target = Get-Command -Name $launch.name -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $target) { $target = $launch.fallback }
+    }
+    if (-not $target) { throw ('找不到本机命令 ' + $launch.name) }
+    $previous = @{}
+    try {
+        foreach ($item in $launch.proxy.PSObject.Properties) {
+            $previous[$item.Name] = [Environment]::GetEnvironmentVariable($item.Name)
+            [Environment]::SetEnvironmentVariable($item.Name, $item.Value)
+        }
+        & $target
+    } finally {
+        foreach ($key in $previous.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $previous[$key])
+        }
+    }
+}"""
+
+
+def launch_cli(app, custom, port, directory=None):
+    workdir = Path(directory) if directory else Path.home()
+    if not workdir.is_absolute() or not workdir.is_dir():
+        raise ValueError("请选择存在的本机工作目录")
+    path = command(app, custom)
+    if custom and not path:
+        raise ValueError("找不到设置中指定的本机 CLI")
+
+    token = win32security.OpenProcessToken(
+        win32api.GetCurrentProcess(), win32con.TOKEN_QUERY | win32con.TOKEN_DUPLICATE
+    )
+    try:
+        env = win32profile.CreateEnvironmentBlock(token, False)
+    finally:
+        token.Close()
+    env["APPROUTE_CLI_LAUNCH"] = json.dumps(
+        {
+            "name": app,
+            "custom": path if custom else "",
+            "fallback": path,
+            "directory": str(workdir) if directory else "",
+            "proxy": proxy_settings(port, lan_target() if app == "gemini" else ""),
+        }
+    )
+    shell_path = (
+        Path(os.environ["SystemRoot"])
+        / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    subprocess.Popen(
+        [str(shell_path), "-NoLogo", "-NoExit", "-Command", CLI_COMMAND],
+        cwd=workdir,
+        env=env,
+        creationflags=subprocess.CREATE_NEW_CONSOLE,
+    )
 
 
 def lan_target():
@@ -119,7 +190,7 @@ def supported_web_url(value):
     return u.scheme == "https" and u.netloc == "gemini.google.com"
 
 
-def launch(app, db, web_url="https://gemini.google.com/app"):
+def launch(app, db, web_url="https://gemini.google.com/app", directory=None):
     if app == "web":
         if not supported_web_url(web_url):
             raise ValueError("仅允许打开 Gemini 的 HTTPS 地址")
@@ -128,13 +199,16 @@ def launch(app, db, web_url="https://gemini.google.com/app"):
         webbrowser.open_new_tab(web_url)
         return
     opt = db["apps"][app]
+    route = db["started"] and opt["enabled"]
+    port = opt["port"] if route else 0
+    if app in ("gemini", "agy"):
+        launch_cli(app, opt["path"], port, directory)
+        return
     path = command(app, opt["path"])
     if not path:
         raise ValueError("找不到应用，请在设置中指定安装位置。")
-    route = db["started"] and opt["enabled"]
-    port = opt["port"] if route else 0
     args = [path]
-    env = proxy_env(port, lan_target() if app == "gemini" else "")
+    env = proxy_env(port)
     if app == "ide" and port:
         for p in psutil.process_iter(["name", "exe"]):
             try:
@@ -155,14 +229,7 @@ def launch(app, db, web_url="https://gemini.google.com/app"):
             except (psutil.AccessDenied, psutil.NoSuchProcess):
                 pass
         args += ["--disable-quic", f"--proxy-server=http://127.0.0.1:{port}"]
-    elif app in ("gemini", "agy"):
-        args = [str(INSTALL / "bin" / (app + ".exe"))]
-    subprocess.Popen(
-        args,
-        env=env,
-        cwd=Path.home(),
-        creationflags=subprocess.CREATE_NEW_CONSOLE if app in ("gemini", "agy") else 0,
-    )
+    subprocess.Popen(args, env=env, cwd=Path.home())
 
 
 def entry_args(*args):

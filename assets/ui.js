@@ -184,7 +184,10 @@ function render() {
             '</div><div class="actions">' +
             (a.id === "web"
               ? '<a class="browserLink" id="browserTab" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">在当前浏览器打开</a>'
-              : btn("launch:" + a.id, "打开")) +
+              : ["gemini", "agy"].includes(a.id)
+                ? btn("launch:" + a.id, "在 PowerShell 打开") +
+                  btn("launchFolder:" + a.id, "选择工作目录…")
+                : btn("launch:" + a.id, "打开")) +
             btn("route:" + a.id, "出口设置") +
             "</div>" +
             (a.id === "web"
@@ -680,6 +683,10 @@ document.addEventListener("click", (e) => {
     }
     if (op === "master") await cmd("master", { enabled: !state.started });
     if (op === "launch") await cmd("launch", { app: id });
+    if (op === "launchFolder") {
+      const { path } = await cmd("pickDirectory");
+      if (path) await cmd("launch", { app: id, directory: path });
+    }
     if (op === "scan") {
       await cmd("scan");
       notify("已开始检测");

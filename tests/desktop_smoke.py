@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+import psutil
 
 from websockets.sync.client import connect
 
@@ -211,6 +212,40 @@ def main():
                 "installer extraction, packaged service, import UI, mobile width and dark mode passed",
                 flush=True,
             )
+            project = root / "local tools [1] & project"
+            project.mkdir()
+            fixture = root / "gemini.cmd"
+            fixture.write_bytes(
+                b"@echo off\r\nwhoami.exe > identity.txt\r\ntype marker.txt > result.txt\r\n"
+            )
+            (project / "marker.txt").write_bytes(b"packaged local tool\r\n")
+            api({"op": "path", "app": "gemini", "path": str(fixture)})
+            api({"op": "launch", "app": "gemini", "directory": str(project)})
+            shell = wait(
+                lambda: next(
+                    (
+                        p
+                        for p in psutil.Process(proc.pid).children()
+                        if p.name().lower() == "powershell.exe"
+                        and "-NoExit" in p.cmdline()
+                    ),
+                    None,
+                )
+            )
+            try:
+                wait(
+                    lambda: (
+                        (project / "result.txt").read_bytes()
+                        == (project / "marker.txt").read_bytes()
+                    )
+                )
+                assert (project / "identity.txt").stat().st_size and shell.is_running()
+                print(
+                    "packaged panel opened an interactive PowerShell, ran a native tool and retained the prompt"
+                )
+            finally:
+                shell.terminate()
+                shell.wait(10)
             if opts.upstream:
                 api({"op": "enable", "app": "web", "enabled": True})
 
@@ -241,7 +276,7 @@ def main():
             assert proc.wait(25) == 0
             # Use disposable client records to exercise quoted arguments and proxy
             # environment propagation without logging into a provider or editing PATH.
-            import sys, struct, psutil
+            import sys, struct
 
             r["pid"] = os.getpid()
             r["birth"] = psutil.Process().create_time()
