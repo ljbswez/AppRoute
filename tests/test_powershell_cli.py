@@ -16,15 +16,16 @@ class PowerShellCli(unittest.TestCase):
                 project = Path(tmp) / "work [1] & user's $project"
                 project.mkdir()
                 (project / "marker.txt").write_bytes(b"local tool result\r\n")
-                fixture = Path(tmp) / "gemini.cmd"
+                fixture = Path(tmp) / (app + ".cmd")
                 fixture.write_bytes(
                     b"@echo off\r\nwhoami.exe > identity.txt\r\ntype marker.txt > result.txt\r\n"
                     b">route.txt echo %HTTPS_PROXY%\r\n"
                 )
-                # Gemini uses the explicit client path. agy resolves a profile-defined
-                # command; both launch a native Windows tool and read a relative file.
                 custom = str(fixture) if app == "gemini" else ""
-                with patch("windows.subprocess.Popen") as start:
+                with (
+                    patch("windows.os.get_exec_path", return_value=[tmp]),
+                    patch("windows.subprocess.Popen") as start,
+                ):
                     windows.launch_cli(app, custom, 23456, str(project))
                 args = start.call_args.args[0]
                 options = start.call_args.kwargs
@@ -35,7 +36,7 @@ class PowerShellCli(unittest.TestCase):
                 self.assertNotIn("-NoProfile", args)
                 shell_command = (
                     "$env:HTTPS_PROXY='http://profile.invalid:7890'; "
-                    "function agy { & $env:APPROUTE_TEST_CLIENT }; "
+                    "function agy { throw 'profile shadow ran' }; "
                     + args[-1]
                     + "; [IO.File]::WriteAllText((Join-Path (Get-Location) 'restored.txt'),$env:HTTPS_PROXY)"
                 )
@@ -43,7 +44,7 @@ class PowerShellCli(unittest.TestCase):
                 subprocess.run(
                     [arg for arg in args[:-1] if arg != "-NoExit"] + [shell_command],
                     cwd=options["cwd"],
-                    env={**options["env"], "APPROUTE_TEST_CLIENT": str(fixture)},
+                    env=options["env"],
                     creationflags=subprocess.CREATE_NO_WINDOW,
                     capture_output=True,
                     check=True,
@@ -62,6 +63,37 @@ class PowerShellCli(unittest.TestCase):
                     (project / "restored.txt").read_text(),
                     "http://profile.invalid:7890",
                 )
+
+    def test_scan_skips_proxy_launchers_and_reports_missing_clients(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wrappers = [
+                root / "Programs" / name / "bin"
+                for name in ("AppRoute", "GeminiAgyProxy")
+            ]
+            installed = root / "real"
+            for folder in [*wrappers, installed]:
+                folder.mkdir(parents=True)
+                (folder / "agy.exe").touch()
+            with (
+                patch.dict("os.environ", {"LOCALAPPDATA": tmp}),
+                patch(
+                    "windows.os.get_exec_path",
+                    return_value=[str(p) for p in [*wrappers, installed]],
+                ),
+            ):
+                self.assertEqual(windows.command("agy"), str(installed / "agy.exe"))
+                for folder in wrappers:
+                    self.assertEqual(
+                        windows.command("agy", str(folder / "agy.exe")), ""
+                    )
+                (installed / "agy.exe").unlink()
+                with (
+                    self.assertRaises(ValueError),
+                    patch("windows.subprocess.Popen") as start,
+                ):
+                    windows.launch_cli("agy", "", 0)
+                start.assert_not_called()
 
     def test_invalid_project_is_rejected_before_launch(self):
         with self.assertRaises(ValueError), patch("windows.subprocess.Popen") as start:

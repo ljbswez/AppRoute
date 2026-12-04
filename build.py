@@ -93,8 +93,6 @@ def build():
     compile_cs(
         "Bridge.cs", bins / "AppRouteBridge.exe", "/reference:System.Web.Extensions.dll"
     )
-    for name in ("gemini", "agy"):
-        shutil.copyfile(bins / "AppRouteBridge.exe", bins / (name + ".exe"))
     refs = [
         "/target:winexe",
         "/reference:System.Windows.Forms.dll",
@@ -131,7 +129,7 @@ def build():
         for file in sorted(DIST.rglob("*")):
             if file.is_file():
                 bundle.write(file, file.relative_to(DIST).as_posix())
-    setup = OUT / "AppRoute-Setup-1.0.2-x64.exe"
+    setup = OUT / "AppRoute-Setup-1.0.3-x64.exe"
     compile_cs("Setup.cs", setup, *refs, "/resource:" + str(archive) + ",payload")
     digest = hashlib.file_digest(setup.open("rb"), "sha256").hexdigest()
     (OUT / "SHA256.txt").write_text(digest + "  " + setup.name + "\n", encoding="ascii")

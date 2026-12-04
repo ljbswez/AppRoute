@@ -184,10 +184,12 @@ function render() {
             '</div><div class="actions">' +
             (a.id === "web"
               ? '<a class="browserLink" id="browserTab" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">在当前浏览器打开</a>'
-              : ["gemini", "agy"].includes(a.id)
-                ? btn("launch:" + a.id, "在 PowerShell 打开") +
-                  btn("launchFolder:" + a.id, "选择工作目录…")
-                : btn("launch:" + a.id, "打开")) +
+              : !a.found
+                ? btn("path:" + a.id, "选择本机程序")
+                : ["gemini", "agy"].includes(a.id)
+                  ? btn("launch:" + a.id, "在 PowerShell 打开") +
+                    btn("launchFolder:" + a.id, "选择工作目录…")
+                  : btn("launch:" + a.id, "打开")) +
             btn("route:" + a.id, "出口设置") +
             "</div>" +
             (a.id === "web"
@@ -625,9 +627,12 @@ function settings() {
             '<div class="row"><span>' +
             esc(a.name) +
             "　" +
-            (a.found ? "已检测" : "未找到") +
+            (a.found
+              ? "<small class='clientPath'>" + esc(a.detectedPath) + "</small>"
+              : "未找到本机程序") +
             "</span>" +
             btn("path:" + a.id, "选择程序") +
+            (a.path ? btn("autoPath:" + a.id, "恢复自动检测") : "") +
             "</div>",
         )
         .join("") +
@@ -745,9 +750,13 @@ document.addEventListener("click", (e) => {
     if (op === "remove" && confirm("移除此来源及仅属于它的节点？"))
       await cmd("removeSource", { id });
     if (op === "ext") await cmd("openExtensions");
-    if (op === "path") {
-      const r = await cmd("pickFile");
-      if (r.path) await cmd("path", { app: id, path: r.path });
+    if (op === "path" || op === "autoPath") {
+      const path = op === "autoPath" ? "" : (await cmd("pickFile")).path;
+      if (!path && op === "path") return;
+      await cmd("path", { app: id, path });
+      await refresh();
+      if (b.closest("#dialog") || op === "autoPath") settings();
+      return;
     }
     if (op === "exit" && confirm("退出代理服务？现有代理连接会断开。")) {
       await cmd("exit");

@@ -32,6 +32,20 @@ class App:
         self.done = threading.Event()
         self.lan = windows.lan_target()
         self.birth = psutil.Process().create_time()
+        # Old releases allowed picking the GeminiAgyProxy shim as a custom client.
+        legacy_bins = windows.legacy_proxy_dirs()
+        stale = [
+            a
+            for a, opt in self.store.snapshot()["apps"].items()
+            if opt["path"] and Path(opt["path"]).parent.resolve() in legacy_bins
+        ]
+        if stale:
+
+            def clear_shims(data):
+                for app in stale:
+                    data["apps"][app]["path"] = ""
+
+            self.store.edit(clear_shims)
         self.paths = {}
         self.detect()
 
@@ -42,7 +56,6 @@ class App:
             self.paths["agy"], d["apps"]["agy"]["port"]
         )
         self.lan = windows.lan_target()
-        atomic(self.store.dir / "clients.json", json.dumps(self.paths).encode())
 
     def log(self, message):
         self.logs = (
@@ -107,6 +120,7 @@ class App:
                     name=APP_NAMES[a],
                     **o,
                     found=bool(self.paths[a]),
+                    detectedPath=self.paths[a],
                     ready=bool(self.engine.target(a)),
                     node=n.get("name", ""),
                     country=n.get("country", ""),
@@ -341,7 +355,7 @@ class App:
                     "path": filedialog.askopenfilename(
                         parent=root,
                         filetypes=[
-                            ("配置或程序", "*.yaml *.yml *.exe *.cmd"),
+                            ("配置或程序", "*.yaml *.yml *.exe *.cmd *.ps1"),
                             ("所有文件", "*.*"),
                         ],
                     )
@@ -368,9 +382,6 @@ class App:
             enabled = bool(b["enabled"])
             if a == "ide":
                 windows.edit_ide_shortcut(self.store, enabled)
-            if a in ("gemini", "agy"):
-                other = "agy" if a == "gemini" else "gemini"
-                windows.path_integration(enabled or db["apps"][other]["enabled"])
 
             def update(d):
                 d["apps"][a]["enabled"] = enabled

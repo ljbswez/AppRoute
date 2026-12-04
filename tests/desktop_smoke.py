@@ -274,36 +274,10 @@ def main():
                 )
             api({"op": "exit"})
             assert proc.wait(25) == 0
-            # Use disposable client records to exercise quoted arguments and proxy
-            # environment propagation without logging into a provider or editing PATH.
-            import sys, struct
+            import struct
 
-            r["pid"] = os.getpid()
-            r["birth"] = psutil.Process().create_time()
-            r["apps"]["agy"].update(on=True, ready=True, port=23456)
-            runtime.write_text(json.dumps(r))
-            (runtime.parent / "clients.json").write_text(
-                json.dumps({"agy": sys.executable})
-            )
-            exe = payload / "bin/agy.exe"
-            expected = "directory with spaces"
-            output = subprocess.check_output(
-                [
-                    str(exe),
-                    "-c",
-                    "import sys,os;print(os.environ['HTTPS_PROXY'],sys.argv[1])",
-                    expected,
-                ],
-                env=env,
-                timeout=10,
-            )
-            assert output.decode().strip() == "http://127.0.0.1:23456 " + expected
-            r["apps"]["agy"]["ready"] = False
-            runtime.write_text(json.dumps(r))
-            refused = subprocess.run(
-                [str(exe), "--version"], env=env, capture_output=True, timeout=10
-            )
-            assert refused.returncode != 0 and not refused.stdout
+            for name in ("gemini.exe", "agy.exe", "Antigravity.exe"):
+                assert not list(payload.rglob(name)), name
             msg = b'{"action":"status"}'
             out = subprocess.check_output(
                 [str(payload / "bin/AppRouteBridge.exe")],
@@ -313,7 +287,7 @@ def main():
             )
             assert json.loads(out[4:])["enabled"] is False
             print(
-                "packaged CLI arguments, proxy environment, unavailable-route refusal and native host status passed"
+                "package contains no CLI launchers or clients; native host status passed"
             )
         finally:
             if chrome:

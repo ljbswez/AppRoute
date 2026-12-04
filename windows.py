@@ -24,23 +24,28 @@ def expand(text):
     return Path(os.path.expandvars(text))
 
 
+def legacy_proxy_dirs():
+    return {
+        (INSTALL / "bin").resolve(),
+        expand("%LOCALAPPDATA%/Programs/AppRoute/bin").resolve(),
+        expand("%LOCALAPPDATA%/Programs/GeminiAgyProxy/bin").resolve(),
+    }
+
+
 def command(app, custom=""):
     aliases = {
-        "agy": ["agy.exe"],
-        "gemini": ["gemini.cmd", "gemini.exe"],
+        "agy": ["agy.exe", "agy.cmd"],
+        "gemini": ["gemini.exe", "gemini.cmd", "gemini.ps1"],
         "ide": ["Antigravity.exe"],
         "web": ["chrome.exe"],
     }[app]
+    proxy_bins = legacy_proxy_dirs()
     paths = [Path(custom)] if custom else []
     if not custom:
-        for folder in os.get_exec_path():
-            for name in aliases:
-                candidate = Path(folder) / name
-                if candidate.parent.resolve() not in (
-                    (INSTALL / "bin").resolve(),
-                    expand("%LOCALAPPDATA%/Programs/GeminiAgyProxy/bin").resolve(),
-                ):
-                    paths.append(candidate)
+        for entry in os.get_exec_path():
+            folder = expand(entry.strip('"'))
+            if folder.is_absolute():
+                paths.extend(folder / name for name in aliases)
         candidates = {
             "agy": ["%LOCALAPPDATA%/agy/bin/agy.exe"],
             "gemini": ["%APPDATA%/npm/gemini.cmd"],
@@ -55,11 +60,24 @@ def command(app, custom=""):
             ],
         }[app]
         paths.extend(map(expand, candidates))
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            key = (
+                r"Software\Microsoft\Windows\CurrentVersion\App Paths"
+                + "\\"
+                + aliases[0]
+            )
+            with contextlib.suppress(FileNotFoundError, PermissionError):
+                with winreg.OpenKey(hive, key) as entry:
+                    value, _ = winreg.QueryValueEx(entry, "")
+                    if isinstance(value, str):
+                        paths.append(expand(value.strip('"')))
     for p in paths:
         if (
-            p.is_file()
+            p.is_absolute()
+            and p.is_file()
             and p.name.lower() in [a.lower() for a in aliases]
-            and p.resolve().parent != (INSTALL / "bin").resolve()
+            and p.parent.resolve() not in proxy_bins
+            and p.resolve().parent not in proxy_bins
         ):
             return str(p.resolve())
     return ""
@@ -102,19 +120,13 @@ CLI_COMMAND = """& {
     $launch = ConvertFrom-Json -InputObject $env:APPROUTE_CLI_LAUNCH
     Remove-Item -LiteralPath Env:APPROUTE_CLI_LAUNCH
     if ($launch.directory) { Set-Location -LiteralPath $launch.directory -ErrorAction Stop }
-    $target = $launch.custom
-    if (-not $target) {
-        $target = Get-Command -Name $launch.name -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $target) { $target = $launch.fallback }
-    }
-    if (-not $target) { throw ('找不到本机命令 ' + $launch.name) }
     $previous = @{}
     try {
         foreach ($item in $launch.proxy.PSObject.Properties) {
             $previous[$item.Name] = [Environment]::GetEnvironmentVariable($item.Name)
             [Environment]::SetEnvironmentVariable($item.Name, $item.Value)
         }
-        & $target
+        & $launch.executable
     } finally {
         foreach ($key in $previous.Keys) {
             [Environment]::SetEnvironmentVariable($key, $previous[$key])
@@ -128,8 +140,8 @@ def launch_cli(app, custom, port, directory=None):
     if not workdir.is_absolute() or not workdir.is_dir():
         raise ValueError("请选择存在的本机工作目录")
     path = command(app, custom)
-    if custom and not path:
-        raise ValueError("找不到设置中指定的本机 CLI")
+    if not path:
+        raise ValueError("未检测到本机 CLI，请在设置中选择已有客户端")
 
     token = win32security.OpenProcessToken(
         win32api.GetCurrentProcess(), win32con.TOKEN_QUERY | win32con.TOKEN_DUPLICATE
@@ -140,9 +152,7 @@ def launch_cli(app, custom, port, directory=None):
         token.Close()
     env["APPROUTE_CLI_LAUNCH"] = json.dumps(
         {
-            "name": app,
-            "custom": path if custom else "",
-            "fallback": path,
+            "executable": path,
             "directory": str(workdir) if directory else "",
             "proxy": proxy_settings(port, lan_target() if app == "gemini" else ""),
         }
@@ -329,8 +339,9 @@ def startup(on):
                     winreg.DeleteValue(k, "AppRoute")
 
 
-def path_integration(on):
-    directory = str(INSTALL / "bin")
+def remove_legacy_path():
+    # Migrate only the entry registered by this AppRoute installation.
+    directory = INSTALL / "bin"
     with winreg.OpenKey(
         winreg.HKEY_CURRENT_USER,
         "Environment",
@@ -338,33 +349,23 @@ def path_integration(on):
         winreg.KEY_READ | winreg.KEY_SET_VALUE,
     ) as k:
         try:
+            owned, _ = winreg.QueryValueEx(k, "AppRouteOwnedPath")
+        except FileNotFoundError:
+            return
+        if Path(owned) != directory:
+            return
+        try:
             old, typ = winreg.QueryValueEx(k, "Path")
         except FileNotFoundError:
             old, typ = "", winreg.REG_EXPAND_SZ
-        marker = "AppRouteOwnedPath"
-        if on:
-            if any(
-                os.path.normcase(x) == os.path.normcase(directory)
-                for x in old.split(";")
-            ):
-                return
-            value = directory + (";" + old if old else "")
-            winreg.SetValueEx(k, marker, 0, winreg.REG_SZ, directory)
-        else:
-            try:
-                owned, _ = winreg.QueryValueEx(k, marker)
-            except FileNotFoundError:
-                return
-            if owned != directory:
-                return
-            vals = old.split(";")
-            if directory in vals:
-                vals.remove(directory)
-            value = ";".join(vals)
-            winreg.DeleteValue(k, marker)
-        if old != value:
+        value = ";".join(x for x in old.split(";") if expand(x.strip('"')) != directory)
+        if value != old:
             winreg.SetValueEx(k, "Path", 0, typ, value)
-    ctypes.windll.user32.SendMessageTimeoutW(65535, 26, 0, "Environment", 2, 150, None)
+        winreg.DeleteValue(k, "AppRouteOwnedPath")
+    if value != old:
+        ctypes.windll.user32.SendMessageTimeoutW(
+            65535, 26, 0, "Environment", 2, 150, None
+        )
 
 
 def native_host(enable):

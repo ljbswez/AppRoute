@@ -196,7 +196,7 @@ def main():
             store = Store()
             if store.snapshot()["ide_shortcut"]:
                 windows.edit_ide_shortcut(store, False)
-            windows.path_integration(False)
+            windows.remove_legacy_path()
             windows.native_host(False)
             windows.startup(False)
 
@@ -230,6 +230,7 @@ def main():
                 return
             time.sleep(0.1)
         raise ValueError("后台正在启动，请稍后重试")
+    windows.remove_legacy_path()
     store = Store()
     for p in store.dir.glob("run-*"):
         if p.is_dir() and not p.is_symlink() and not p.is_junction():

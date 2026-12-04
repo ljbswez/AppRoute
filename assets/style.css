@@ -497,3 +497,8 @@ dialog::backdrop {
   display: block;
   margin-top: 9px;
 }
+
+.clientPath {
+  display: block;
+  overflow-wrap: anywhere;
+}
