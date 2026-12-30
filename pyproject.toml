@@ -1,6 +1,6 @@
 [project]
 name = "approute"
-version = "1.1.0"
+version = "1.2.0"
 description = "Per-app local proxy manager for Windows x64 AI developer tools"
 readme = "README.md"
 license = { text = "GPL-3.0-only" }

@@ -30,6 +30,7 @@ def compile_cs(source, output, *args):
             "/utf8output",
             "/codepage:65001",
             "/win32icon:assets/app.ico",
+            "/win32manifest:assets/app.manifest",
             "/out:" + str(output),
             *args,
             source,
@@ -61,6 +62,8 @@ def build():
             "AppRoute",
             "--icon",
             "assets/app.ico",
+            "--manifest",
+            "assets/app.manifest",
             "--add-data",
             "assets;assets",
             "--add-data",
@@ -97,6 +100,7 @@ def build():
     refs = [
         "/target:winexe",
         "/reference:System.Windows.Forms.dll",
+        "/reference:System.Drawing.dll",
         "/reference:System.IO.Compression.dll",
         "/reference:Microsoft.CSharp.dll",
     ]

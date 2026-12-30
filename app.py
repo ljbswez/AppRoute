@@ -47,6 +47,9 @@ class App:
                     data["apps"][app]["path"] = ""
 
             self.store.edit(clear_shims)
+        if windows.startup_enabled() != self.store.snapshot().get("autostart", False):
+            actual_boot = windows.startup_enabled()
+            self.store.edit(lambda d: d.update(autostart=actual_boot))
         self.paths = {}
         self.detect()
 
@@ -598,8 +601,13 @@ class App:
         elif op == "openExtensions":
             path = windows.command("web", db["apps"]["web"]["path"])
             if not path:
-                raise ValueError("请先安装 Chrome")
-            subprocess.Popen([path, "chrome://extensions"])
+                raise ValueError("请先安装 Chrome 或 Edge 浏览器")
+            ext_url = (
+                "edge://extensions"
+                if Path(path).name.lower() == "msedge.exe"
+                else "chrome://extensions"
+            )
+            subprocess.Popen([path, ext_url])
             os.startfile(str(ASSETS / "extension"))
         elif op == "exit":
             self.done.set()

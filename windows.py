@@ -2,6 +2,7 @@ import contextlib
 import ctypes
 import json
 import os
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -37,7 +38,7 @@ def command(app, custom=""):
         "agy": ["agy.exe", "agy.cmd"],
         "gemini": ["gemini.exe", "gemini.cmd", "gemini.ps1"],
         "ide": ["Antigravity.exe"],
-        "web": ["chrome.exe"],
+        "web": ["chrome.exe", "msedge.exe"],
     }[app]
     proxy_bins = legacy_proxy_dirs()
     paths = [Path(custom)] if custom else []
@@ -57,20 +58,24 @@ def command(app, custom=""):
                 "%ProgramFiles%/Google/Chrome/Application/chrome.exe",
                 "%ProgramFiles(x86)%/Google/Chrome/Application/chrome.exe",
                 "%LOCALAPPDATA%/Google/Chrome/Application/chrome.exe",
+                "%ProgramFiles%/Microsoft/Edge/Application/msedge.exe",
+                "%ProgramFiles(x86)%/Microsoft/Edge/Application/msedge.exe",
+                "%LOCALAPPDATA%/Microsoft/Edge/Application/msedge.exe",
             ],
         }[app]
         paths.extend(map(expand, candidates))
-        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-            key = (
-                r"Software\Microsoft\Windows\CurrentVersion\App Paths"
-                + "\\"
-                + aliases[0]
-            )
-            with contextlib.suppress(FileNotFoundError, PermissionError):
-                with winreg.OpenKey(hive, key) as entry:
-                    value, _ = winreg.QueryValueEx(entry, "")
-                    if isinstance(value, str):
-                        paths.append(expand(value.strip('"')))
+        for exe_name in aliases:
+            for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                key = (
+                    r"Software\Microsoft\Windows\CurrentVersion\App Paths"
+                    + "\\"
+                    + exe_name
+                )
+                with contextlib.suppress(FileNotFoundError, PermissionError):
+                    with winreg.OpenKey(hive, key) as entry:
+                        value, _ = winreg.QueryValueEx(entry, "")
+                        if isinstance(value, str):
+                            paths.append(expand(value.strip('"')))
     for p in paths:
         if (
             p.is_absolute()
@@ -135,6 +140,18 @@ CLI_COMMAND = """& {
 }"""
 
 
+def find_powershell():
+    system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    primary = Path(system_root) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    if primary.is_file():
+        return str(primary)
+    for name in ("powershell.exe", "pwsh.exe"):
+        found = shutil.which(name)
+        if found:
+            return found
+    raise ValueError("未找到本机 PowerShell，请检查 Windows 系统组件")
+
+
 def launch_cli(app, custom, port, directory=None):
     workdir = Path(directory) if directory else Path.home()
     if not workdir.is_absolute() or not workdir.is_dir():
@@ -157,12 +174,9 @@ def launch_cli(app, custom, port, directory=None):
             "proxy": proxy_settings(port, lan_target() if app == "gemini" else ""),
         }
     )
-    shell_path = (
-        Path(os.environ["SystemRoot"])
-        / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    )
+    shell_path = find_powershell()
     subprocess.Popen(
-        [str(shell_path), "-NoLogo", "-NoExit", "-Command", CLI_COMMAND],
+        [shell_path, "-NoLogo", "-NoExit", "-Command", CLI_COMMAND],
         cwd=workdir,
         env=env,
         creationflags=subprocess.CREATE_NEW_CONSOLE,
@@ -320,6 +334,16 @@ def edit_ide_shortcut(store, enable):
             store.edit(lambda d: d.update(ide_shortcut=None))
 
 
+def startup_enabled():
+    key = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    expected = subprocess.list2cmdline(entry_args("--tray"))
+    with contextlib.suppress(FileNotFoundError, PermissionError):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            val, _ = winreg.QueryValueEx(k, "AppRoute")
+            return os.path.normcase(val) == os.path.normcase(expected)
+    return False
+
+
 def startup(on):
     key = r"Software\Microsoft\Windows\CurrentVersion\Run"
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
@@ -333,9 +357,9 @@ def startup(on):
             )
         else:
             with contextlib.suppress(FileNotFoundError):
-                if winreg.QueryValueEx(k, "AppRoute")[0] == subprocess.list2cmdline(
-                    entry_args("--tray")
-                ):
+                existing, _ = winreg.QueryValueEx(k, "AppRoute")
+                expected = subprocess.list2cmdline(entry_args("--tray"))
+                if os.path.normcase(existing) == os.path.normcase(expected):
                     winreg.DeleteValue(k, "AppRoute")
 
 
@@ -369,7 +393,10 @@ def remove_legacy_path():
 
 
 def native_host(enable):
-    key = r"Software\Google\Chrome\NativeMessagingHosts\local.approute.bridge"
+    keys = (
+        r"Software\Google\Chrome\NativeMessagingHosts\local.approute.bridge",
+        r"Software\Microsoft\Edge\NativeMessagingHosts\local.approute.bridge",
+    )
     manifest = DATA / "native-host.json"
     if enable:
         ext = json.loads(
@@ -391,12 +418,14 @@ def native_host(enable):
                 }
             ).encode(),
         )
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
-            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, str(manifest))
+        for key in keys:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, str(manifest))
     else:
-        with contextlib.suppress(FileNotFoundError):
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
-                owned = winreg.QueryValueEx(k, "")[0] == str(manifest)
-            if owned:
-                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+        for key in keys:
+            with contextlib.suppress(FileNotFoundError):
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+                    owned = winreg.QueryValueEx(k, "")[0] == str(manifest)
+                if owned:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
         manifest.unlink(missing_ok=True)

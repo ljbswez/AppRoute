@@ -2,11 +2,11 @@
 
 [![Windows CI](https://github.com/ljbswez/AppRoute/actions/workflows/windows.yml/badge.svg)](https://github.com/ljbswez/AppRoute/actions/workflows/windows.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-086653.svg)](#开始使用)
+[![Platform: Windows 10/11 x64 & ARM64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64%20%26%20ARM64-086653.svg)](#开始使用)
 
-适用于 Windows 10/11 x64 的本地优先、每应用独立端口代理管理器，专为 **Gemini CLI**、**Antigravity CLI**、**Antigravity IDE** 与 **Gemini 网页** 设计。
+适用于 Windows 10/11（x64 与 ARM64 兼容运行）的本地优先、每应用独立端口代理管理器，专为 **Gemini CLI**、**Antigravity CLI**、**Antigravity IDE** 与 **Gemini 网页** 设计。
 
-安装包内置专供 AppRoute 使用的 Python 运行时与 Mihomo 代理核心。AppRoute 自动扫描本机已安装的客户端，不会篡改系统全局代理或写入 PATH 包装脚本；Google 账号登录与订阅权益完全由对应客户端处理。
+安装包内置专供 AppRoute 使用的独立 Python 运行时、VC++ 运行库与基准指令集（`GOAMD64=v1`）Mihomo 代理核心，无需本机预装 Python、Go 或额外运行库，下载后双击即可完成安装并自定义安装目录。AppRoute 自动扫描本机已安装的客户端（支持 Chrome 与 Microsoft Edge 浏览器），不会篡改系统全局代理或写入 PATH 包装脚本；Google 账号登录与订阅权益完全由对应客户端处理。
 
 [下载最新版本](https://github.com/ljbswez/AppRoute/releases/latest) · [更新日志](CHANGELOG.md) · [报告问题](https://github.com/ljbswez/AppRoute/issues) · [安全策略](SECURITY.md)
 
@@ -22,7 +22,7 @@
 
 ## 开始使用
 
-1. 从项目的 [GitHub Releases](https://github.com/ljbswez/AppRoute/releases/latest) 直接下载 `AppRoute-Setup-1.1.0-x64.exe` 和 `SHA256.txt`（每次推送至 `main` 或发布 `v*` 标签都会由 GitHub Actions 自动编译打包并发布到 Releases，无需自行编译）。用 PowerShell 运行 `Get-FileHash .\AppRoute-Setup-1.1.0-x64.exe -Algorithm SHA256` 核对校验和后双击安装，然后从开始菜单或系统托盘打开 AppRoute。
+1. 从项目的 [GitHub Releases](https://github.com/ljbswez/AppRoute/releases/latest) 直接下载 `AppRoute-Setup-1.2.0-x64.exe` 和 `SHA256.txt`（每次推送至 `main` 或发布 `v*` 标签都会由 GitHub Actions 自动编译打包并发布到 Releases，无需自行编译）。用 PowerShell 运行 `Get-FileHash .\AppRoute-Setup-1.2.0-x64.exe -Algorithm SHA256` 核对校验和后双击打开**图形化安装向导**，可自由选择自定义安装位置（支持非系统盘）、开始菜单/桌面快捷方式与开机托盘自启。
 2. 在「概览 → 导入节点」选择订阅链接、本地 YAML、粘贴分享链接，或从已有 Clash Verge / 旧 8765 配置导入。预览阶段可搜索并按需勾选节点（含「全选 / 仅选新增 / 全不选」）；外部 provider 引用需再次确认。
 3. 默认出口分组为日本（`JP`）。开启应用卡片右上角的「代理」开关，等待状态变为「已验证 · JP」并显示延迟后，点击卡片启动按钮。如遇当前节点慢或异常，可直接点击「换节点」切换同组其他健康出口。
 4. 在「节点与分组」可按延迟/实测状态排序、单节点测速、批量打标签或删除节点，也可创建手动或自动筛选分组。在「出口设置」可按所选分组智能筛选并固定单个节点，或保持推荐的「组内自动切换」。
@@ -50,11 +50,18 @@ Antigravity CLI 和 IDE 除检验出口地区外，还会通过同一节点请�
 curl.exe --noproxy "-" --proxy "http://127.0.0.1:<端口>" --max-time 15 -sS -o NUL -w "%{http_code}" "https://www.googleapis.com/oauth2/v2/userinfo"
 ```
 
-## 安装、迁移与卸载
+## 安装、自定义选项、迁移与卸载
 
-- 节点与订阅使用当前 Windows 用户 DPAPI 加密保存在 `%LOCALAPPDATA%\AppRoute\Data`。升级自动复用节点库与端口分配；端口被占用时自动重新分配。
+- **自定义安装与命令行参数**：双击安装包即可通过图形向导选择任意安装位置（含非系统盘如 `D:\Tools\AppRoute`）、快捷方式与开机自启；也支持批量/静默命令行参数：
+  ```powershell
+  .\AppRoute-Setup-1.2.0-x64.exe /silent /dir="D:\Tools\AppRoute" /desktop /autostart
+  .\AppRoute-Setup-1.2.0-x64.exe /extract="D:\Portable\AppRoute"   # 仅解包便携版
+  ```
+  完整参数列表可运行 `.\AppRoute-Setup-1.2.0-x64.exe /?` 查看（支持 `/dir=`、`/D=`、`/desktop`、`/nodesktop`、`/nostartmenu`、`/autostart`、`/nolaunch`、`/silent`、`/extract=`、`/uninstall`）。
+- **跨环境兼容**：安装包内置完整运行库与 `GOAMD64=v1` 代理核心，嵌入高 DPI (`PerMonitorV2`)、长路径及 Windows 兼容性清单，支持标准用户无管理员权限安装，兼容 Windows 10/11 x64 及 ARM64，兼容 Chrome 与 Microsoft Edge。
+- **数据保留与迁移**：节点与订阅使用当前 Windows 用户 DPAPI 加密保存在 `%LOCALAPPDATA%\AppRoute\Data`（也可通过环境变量 `APPROUTE_DATA_DIR` 指定）。原地升级或迁移至新安装目录均自动保留节点库与端口分配。
 - 可与旧 8765 工具共存；手动释放旧 `17890` 端口后可在「设置」开启兼容入口（跟随默认组）。
-- 在 Windows「已安装的应用」中卸载 AppRoute 会清理原生消息主机、开机自启与受管理快捷方式，同时保留个人节点库与浏览器配置。如需彻底清除个人数据，请在卸载后手动删除上述 `Data` 目录并在 Chrome 中移除扩展。
+- 在 Windows「已安装的应用」中卸载 AppRoute 会自动定位实际安装目录，清理原生消息主机、开机自启、开始菜单/桌面快捷方式及受管理 IDE 快捷方式，同时保留个人节点库与浏览器配置。如需彻底清除个人数据，请在卸载后手动删除上述 `Data` 目录并在浏览器中移除扩展。
 
 ## 从源码构建与测试
 
@@ -73,7 +80,7 @@ py -3.14 -m venv .venv
 
 ```powershell
 .\.venv\Scripts\python -m pip install websockets==17.3
-.\.venv\Scripts\python tests/desktop_smoke.py release/AppRoute-Setup-1.1.0-x64.exe
+.\.venv\Scripts\python tests/desktop_smoke.py release/AppRoute-Setup-1.2.0-x64.exe
 node tests/chrome_handoff.cjs
 ```
 

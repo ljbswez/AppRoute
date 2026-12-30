@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 REPO_URL = "https://github.com/ljbswez/AppRoute"
 
 
@@ -13,7 +13,7 @@ def check_sync(root=None):
     """Verify every release-facing file matches VERSION."""
     base = Path(root) if root else Path(__file__).resolve().parent
     setup = (base / "Setup.cs").read_text(encoding="utf-8")
-    if f'Version="{VERSION}"' not in setup:
+    if f'Version = "{VERSION}"' not in setup and f'Version="{VERSION}"' not in setup:
         raise ValueError(f"Setup.cs version does not match {VERSION}")
     manifest = json.loads(
         (base / "extension" / "manifest.json").read_text(encoding="utf-8")
@@ -25,6 +25,9 @@ def check_sync(root=None):
     pyproject = (base / "pyproject.toml").read_text(encoding="utf-8")
     if f'version = "{VERSION}"' not in pyproject:
         raise ValueError(f"pyproject.toml version does not match {VERSION}")
+    app_manifest = (base / "assets" / "app.manifest").read_text(encoding="utf-8")
+    if f'version="{VERSION}.0"' not in app_manifest:
+        raise ValueError(f"assets/app.manifest version does not match {VERSION}.0")
     return VERSION
 
 

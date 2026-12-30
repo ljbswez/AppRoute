@@ -17,7 +17,12 @@ APP_NAMES = {
     "ide": "Antigravity IDE",
     "web": "Gemini 网页",
 }
-DATA = Path(os.environ["LOCALAPPDATA"]) / "AppRoute" / "Data"
+DATA = Path(
+    os.environ.get("APPROUTE_DATA_DIR")
+    or Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    / "AppRoute"
+    / "Data"
+)
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 INSTALL = Path(sys.executable).parent if getattr(sys, "frozen", False) else ASSETS
 

@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/)。
 
+## [1.2.0] - 2026-12-30
+
+### 新增 (Added)
+- **图形化自定义安装向导**：安装程序升级为原生 Windows 图形向导，支持自定义任意本机安装位置（含非系统盘如 `D:\Tools\AppRoute`）、实时磁盘空间提示、开始菜单快捷方式开关、桌面快捷方式开关、开机自动在托盘启动开关以及实时安装进度条。
+- **跨盘升级与目录迁移**：升级安装时自动识别现有安装位置并支持原地升级或无缝迁移至新目录，卸载程序同步自动定位并完整清理自定义目录与快捷方式。
+- **完整静默/命令行安装参数**：新增 `/dir=<目录>`（或 `/D=<目录>`）、`/desktop`、`/nodesktop`、`/nostartmenu`、`/autostart`、`/noautostart`、`/nolaunch`、`/?` 参数，并继续兼容 `/silent`、`/extract=<目录>` 与 `/uninstall`。
+- **跨环境 Windows 兼容性加固**：
+  - 为 `AppRoute.exe`、`AppRouteBridge.exe`、`Uninstall.exe` 与安装包嵌入 Win32 应用清单 (`assets/app.manifest`)，声明 `asInvoker`（免管理员权限）、`PerMonitorV2` 高 DPI 清晰渲染、`longPathAware` 长路径支持及 Windows 7–11 `supportedOS` 兼容标识。
+  - 浏览器检测与原生消息主机注册在 Google Chrome 基础上增加 **Microsoft Edge** 自动回退支持；PowerShell 启动增加多路径与 `pwsh` 回退；数据目录支持 `APPROUTE_DATA_DIR` 环境变量并安全回退 `LOCALAPPDATA`。
+  - 启动时自动同步 Windows 开机自启注册表状态与面板设置开关。
+- **自动构建与发版流水线**：每次推送至 `main` 或发布 `v*` 标签由 GitHub Actions 自动编译、测试并发布 `AppRoute-Setup-<版本>-x64.exe` 与 `SHA256.txt` 到 GitHub Releases，用户可直接下载安装。
+
 ## [1.1.0] - 2026-12-30
 
 ### 新增 (Added)

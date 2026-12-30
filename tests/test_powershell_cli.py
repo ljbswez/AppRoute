@@ -99,3 +99,28 @@ class PowerShellCli(unittest.TestCase):
         with self.assertRaises(ValueError), patch("windows.subprocess.Popen") as start:
             windows.launch_cli("agy", "", 0, "relative-folder")
         start.assert_not_called()
+
+    def test_edge_and_powershell_fallbacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            edge = root / "msedge.exe"
+            edge.touch()
+            with (
+                patch("windows.os.get_exec_path", return_value=[str(root)]),
+                patch.dict(
+                    "os.environ",
+                    {
+                        "ProgramFiles": str(root / "none1"),
+                        "ProgramFiles(x86)": str(root / "none2"),
+                        "LOCALAPPDATA": str(root / "none3"),
+                    },
+                ),
+                patch("windows.winreg.OpenKey", side_effect=FileNotFoundError),
+            ):
+                self.assertEqual(windows.command("web"), str(edge.resolve()))
+            fake_pwsh = str(root / "pwsh.exe")
+            with (
+                patch.dict("os.environ", {"SystemRoot": str(root / "missing-win"), "WINDIR": str(root / "missing-win")}),
+                patch("windows.shutil.which", side_effect=lambda name: fake_pwsh if name == "pwsh.exe" else None),
+            ):
+                self.assertEqual(windows.find_powershell(), fake_pwsh)

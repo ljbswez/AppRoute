@@ -8,7 +8,9 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 class Bridge {
-    static readonly string data = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppRoute","Data");
+    static readonly string data = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("APPROUTE_DATA_DIR"))
+        ? Environment.GetEnvironmentVariable("APPROUTE_DATA_DIR")
+        : Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppRoute","Data");
     static readonly JavaScriptSerializer json = new JavaScriptSerializer();
     static Dictionary<string,object> Read(string name) {
         try { using(var f=new FileStream(Path.Combine(data,name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite|FileShare.Delete))
