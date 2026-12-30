@@ -22,7 +22,7 @@
 
 ## 开始使用
 
-1. 从项目的 GitHub Releases 下载 `AppRoute-Setup-1.1.0-x64.exe` 和 `SHA256.txt`。用 PowerShell 运行 `Get-FileHash .\AppRoute-Setup-1.1.0-x64.exe -Algorithm SHA256` 核对校验和后双击安装，然后从开始菜单或系统托盘打开 AppRoute。
+1. 从项目的 [GitHub Releases](https://github.com/ljbswez/AppRoute/releases/latest) 直接下载 `AppRoute-Setup-1.1.0-x64.exe` 和 `SHA256.txt`（每次推送至 `main` 或发布 `v*` 标签都会由 GitHub Actions 自动编译打包并发布到 Releases，无需自行编译）。用 PowerShell 运行 `Get-FileHash .\AppRoute-Setup-1.1.0-x64.exe -Algorithm SHA256` 核对校验和后双击安装，然后从开始菜单或系统托盘打开 AppRoute。
 2. 在「概览 → 导入节点」选择订阅链接、本地 YAML、粘贴分享链接，或从已有 Clash Verge / 旧 8765 配置导入。预览阶段可搜索并按需勾选节点（含「全选 / 仅选新增 / 全不选」）；外部 provider 引用需再次确认。
 3. 默认出口分组为日本（`JP`）。开启应用卡片右上角的「代理」开关，等待状态变为「已验证 · JP」并显示延迟后，点击卡片启动按钮。如遇当前节点慢或异常，可直接点击「换节点」切换同组其他健康出口。
 4. 在「节点与分组」可按延迟/实测状态排序、单节点测速、批量打标签或删除节点，也可创建手动或自动筛选分组。在「出口设置」可按所选分组智能筛选并固定单个节点，或保持推荐的「组内自动切换」。

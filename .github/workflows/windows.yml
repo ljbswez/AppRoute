@@ -1,16 +1,19 @@
-name: Windows build and tests
+name: Windows build and release
 on:
   push:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  windows:
+  build-and-test:
     runs-on: windows-2022
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,10 +26,74 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install -r requirements-build.txt
       - name: Verify Python syntax and version sync
+        id: meta
         run: |
           python -m py_compile main.py app.py engine.py catalog.py storage.py windows.py version.py build.py build_core.py
-          python -c "from pathlib import Path; from version import VERSION; assert f'Version=\"{VERSION}\"' in Path('Setup.cs').read_text(encoding='utf-8')"
-      - name: Build installer and proxy core
+          python version.py --check
+          $ver = (python version.py --print).Trim()
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($env:GITHUB_REF -like "refs/tags/v*" -and $env:GITHUB_REF_NAME -ne "v$ver") {
+            throw "Tag $env:GITHUB_REF_NAME does not match version.py (v$ver)"
+          }
+      - name: Build Windows x64 installer and proxy core
         run: python build.py
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppRoute-Setup-${{ steps.meta.outputs.version }}-x64
+          path: |
+            release/AppRoute-Setup-${{ steps.meta.outputs.version }}-x64.exe
+            release/SHA256.txt
+          if-no-files-found: error
+
+  publish-release:
+    needs: build-and-test
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    concurrency:
+      group: approute-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.3"
+      - name: Download built installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: AppRoute-Setup-${{ needs.build-and-test.outputs.version }}-x64
+          path: release
+      - name: Generate release notes
+        run: python version.py --notes release-notes.md
+      - name: Publish installer to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = "${{ needs.build-and-test.outputs.version }}"
+          $tag = "v$ver"
+          $exe = "release/AppRoute-Setup-$ver-x64.exe"
+          $sha = "release/SHA256.txt"
+          if (-not (Test-Path $exe) -or -not (Test-Path $sha)) {
+            throw "Missing release files: $exe or $sha"
+          }
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEap
+          if ($exists) {
+            gh release upload $tag $exe $sha --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $tag --title "AppRoute $tag" --notes-file release-notes.md --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag $exe $sha --title "AppRoute $tag" --notes-file release-notes.md --target $env:GITHUB_SHA --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

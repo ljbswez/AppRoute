@@ -23,6 +23,11 @@
    ```
 4. 涉及前端界面、安装包或 Chrome 扩展分流行为的改动，请同步运行 `tests/desktop_smoke.py` 和 `tests/chrome_handoff.cjs`，并在 PR 描述中注明使用的 Chrome 版本与验证结果。
 
+## 发布与自动打包
+
+- 仓库不在 Git 历史中提交体积较大的 `.exe` 安装包，所有可执行安装文件通过 GitHub Actions 自动构建并发布到 **GitHub Releases**。
+- 每次推送到 `main` 分支或推送 `v*` 版本标签时，`.github/workflows/windows.yml` 会自动校验版本号一致性、编译 Mihomo 核心、构建 `AppRoute-Setup-<VERSION>-x64.exe` 与 `SHA256.txt`、运行全部单元测试，并自动发布/更新对应版本的 GitHub Release，方便用户直接下载使用。
+
 ## 许可证
 
 向本仓库提交的所有代码贡献均遵循项目使用的 `GPL-3.0-only` 许可证。

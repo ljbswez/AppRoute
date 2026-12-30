@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 from build_core import build_core
-from version import VERSION
+from version import VERSION, check_sync
 
 ROOT = Path(__file__).resolve().parent
 os.chdir(ROOT)
@@ -126,9 +126,7 @@ def build():
     for filename in ("README.md", "LICENSE", "THIRD_PARTY.md", "CHANGELOG.md"):
         if Path(filename).is_file():
             shutil.copyfile(filename, DIST / filename)
-    setup_source = (ROOT / "Setup.cs").read_text(encoding="utf-8")
-    if f'Version="{VERSION}"' not in setup_source:
-        raise ValueError(f"Setup.cs version does not match version.py ({VERSION})")
+    check_sync(ROOT)
     archive = ROOT / "build/payload.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as bundle:
         for file in sorted(DIST.rglob("*")):

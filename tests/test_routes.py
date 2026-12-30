@@ -13,7 +13,7 @@ from catalog import guess_country, parse
 from engine import own_peer
 from main import listen
 from storage import Store
-from version import VERSION
+from version import VERSION, check_sync, extract_changelog
 
 
 class Routes(unittest.TestCase):
@@ -292,3 +292,9 @@ class Routes(unittest.TestCase):
         self.assertEqual(guess_country("法兰克福 01"), "DE")
         self.assertEqual(guess_country("圣何塞原生"), "US")
         self.assertEqual(guess_country("首尔 BGP"), "KR")
+        # Verify version sync and changelog extraction for automated releases.
+        repo_root = Path(__file__).resolve().parents[1]
+        self.assertEqual(check_sync(repo_root), VERSION)
+        notes = extract_changelog(repo_root, VERSION)
+        self.assertIn(f"AppRoute v{VERSION}", notes)
+        self.assertIn(f"AppRoute-Setup-{VERSION}-x64.exe", notes)
