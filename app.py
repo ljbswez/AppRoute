@@ -13,7 +13,8 @@ import yaml
 
 from catalog import fetch, parse, read_file, safe_source_label
 from engine import Engine
-from storage import APP_NAMES, ASSETS, atomic, merge_source
+from storage import APP_NAMES, ASSETS, atomic, in_group, merge_source, prune_stale_refs
+from version import REPO_URL, VERSION
 import windows
 
 
@@ -114,6 +115,18 @@ class App:
         for a, o in d["apps"].items():
             i = self.engine.current.get(a)
             n = d["nodes"].get(i, {})
+            grp = d["groups"].get(o["group"] or d["default"], {})
+            candidates = (
+                sum(
+                    1
+                    for uid, node in d["nodes"].items()
+                    if grp
+                    and in_group(node, uid, grp)
+                    and (not o["pin"] or o["pin"] == uid)
+                )
+                if grp
+                else 0
+            )
             apps.append(
                 dict(
                     id=a,
@@ -123,9 +136,13 @@ class App:
                     detectedPath=self.paths[a],
                     ready=bool(self.engine.target(a)),
                     node=n.get("name", ""),
+                    nodeId=i or "",
                     country=n.get("country", ""),
+                    ms=n.get("ms", 0),
+                    groupName=grp.get("name", ""),
+                    candidates=candidates,
                     googleRegion=self.engine.google.get(i, ("", 0))[0]
-                    if a in ("agy", "ide")
+                    if a in ("agy", "ide", "web")
                     else "",
                     bypass=a == "agy"
                     and d["started"]
@@ -134,7 +151,12 @@ class App:
                     last=self.engine.observed.get(a, 0),
                 )
             )
+        recent_dirs = [
+            p for p in d.get("recent_dirs", []) if isinstance(p, str) and Path(p).is_dir()
+        ][:5]
         return dict(
+            version=VERSION,
+            repoUrl=REPO_URL,
             apps=apps,
             started=d["started"],
             defaultGroup=d["default"],
@@ -155,6 +177,7 @@ class App:
             logs=self.logs,
             extension=str(ASSETS / "extension"),
             legacy=d.get("legacy_port", False),
+            recentDirs=recent_dirs,
         )
 
     def import_preview(self, b):
@@ -343,12 +366,18 @@ class App:
             root.attributes("-topmost", True)
             try:
                 if op == "pickDirectory":
+                    recent = [
+                        p
+                        for p in db.get("recent_dirs", [])
+                        if isinstance(p, str) and Path(p).is_dir()
+                    ]
+                    initial = recent[0] if recent else str(Path.home())
                     return {
                         "path": filedialog.askdirectory(
                             parent=root,
                             mustexist=True,
                             title="选择 CLI 工作目录",
-                            initialdir=str(Path.home()),
+                            initialdir=initial,
                         )
                     }
                 return {
@@ -442,6 +471,8 @@ class App:
 
             def mark(d):
                 for uid in b["ids"]:
+                    if uid not in d["nodes"]:
+                        continue
                     if "favorite" in b:
                         d["nodes"][uid]["favourite"] = bool(b["favorite"])
                     if "tags" in b:
@@ -452,6 +483,52 @@ class App:
                         )
 
             self.set_option(mark)
+        elif op == "deleteNodes":
+            target_ids = set(b.get("ids") or [])
+            if not target_ids:
+                raise ValueError("请先选择要删除的节点")
+
+            def remove_nodes(d):
+                removed = 0
+                for uid in list(target_ids):
+                    if uid in d["nodes"]:
+                        del d["nodes"][uid]
+                        removed += 1
+                if not removed:
+                    raise ValueError("未找到可删除的节点")
+                for src in d["sources"].values():
+                    if "allow_ids" in src:
+                        src["allow_ids"] = [
+                            i for i in src["allow_ids"] if i not in target_ids
+                        ]
+                prune_stale_refs(d)
+
+            with self.serial:
+                proposed = self.store.snapshot()
+                remove_nodes(proposed)
+                self.engine.replace(proposed, remove_nodes)
+                self.publish()
+            self.log(f"已删除 {len(target_ids)} 个节点")
+            self.plan_refresh()
+        elif op == "probeNode":
+            uid = b.get("id", "")
+            result = self.engine.probe_node(uid)
+            self.publish()
+            return result
+        elif op == "rotate":
+            result = self.engine.rotate(a)
+            self.publish()
+            self.log(f"{APP_NAMES[a]} 已切换出口至 {result['name']}")
+            return result
+        elif op == "diagnose":
+            result = self.engine.diagnose(a)
+            self.publish()
+            return result
+        elif op == "redetect":
+            self.detect()
+            self.log("已重新扫描本机客户端")
+        elif op == "clearLogs":
+            self.logs = []
         elif op == "scan":
             self.plan_refresh(True)
         elif op == "refresh":
@@ -470,6 +547,7 @@ class App:
                         n["sources"].remove(sid)
                     if not n["sources"]:
                         del d["nodes"][uid]
+                prune_stale_refs(d)
 
             with self.serial:
                 proposed = self.store.snapshot()
@@ -482,9 +560,24 @@ class App:
                 raise ValueError("代理已暂停，请先恢复代理再从此入口打开")
             if db["started"] and db["apps"][a]["enabled"] and not self.engine.target(a):
                 raise ValueError("还没有符合条件的可用出口")
+            directory = b.get("directory")
             windows.launch(
-                a, db, b.get("url", "https://gemini.google.com/app"), b.get("directory")
+                a, db, b.get("url", "https://gemini.google.com/app"), directory
             )
+            if a in ("gemini", "agy") and directory:
+                resolved = str(Path(directory).resolve())
+
+                def remember_dir(d):
+                    items = [
+                        p
+                        for p in d.get("recent_dirs", [])
+                        if isinstance(p, str)
+                        and p.casefold() != resolved.casefold()
+                        and Path(p).is_dir()
+                    ]
+                    d["recent_dirs"] = [resolved, *items][:5]
+
+                self.store.edit(remember_dir)
         elif op == "path":
             p = b.get("path", "")
             if p and not windows.command(a, p):

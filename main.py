@@ -22,6 +22,7 @@ import pystray
 from app import App
 from engine import USER_SID
 from storage import ASSETS, DATA, Store
+from version import VERSION
 import windows
 
 
@@ -103,8 +104,11 @@ class Panel(BaseHTTPRequestHandler):
             safe = (
                 type(exc) is ValueError
                 and msg
-                and "\u4e00" <= msg[0] <= "\u9fff"
-                and len(msg) < 100
+                and ("\u4e00" <= msg[0] <= "\u9fff" or msg[0].isdigit())
+                and any("\u4e00" <= ch <= "\u9fff" for ch in msg)
+                and "://" not in msg
+                and "\\" not in msg
+                and len(msg) < 140
             )
             self.result(
                 400,
@@ -239,14 +243,26 @@ def main():
     server = listen(app)
     thread = threading.Thread(target=app.schedule, daemon=True)
     thread.start()
+    def toggle_master():
+        started = app.store.snapshot()["started"]
+        app.action({"op": "master", "enabled": not started})
+
     icon = pystray.Icon(
         "AppRoute",
         Image.open(ASSETS / "assets/app.ico"),
-        "AppRoute · 应用代理",
+        f"AppRoute {VERSION} · 应用代理",
         menu=pystray.Menu(
             pystray.MenuItem(
                 "打开面板", lambda: open_panel(app.runtime()), default=True
             ),
+            pystray.MenuItem(
+                lambda _: "暂停全部代理"
+                if app.store.snapshot()["started"]
+                else "恢复全部代理",
+                lambda: toggle_master(),
+            ),
+            pystray.MenuItem("重新检测节点", lambda: app.plan_refresh(True)),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem("退出", lambda: app.done.set()),
         ),
     )

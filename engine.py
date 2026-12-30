@@ -297,10 +297,13 @@ class Core:
         finally:
             self.pool.put(channel)
 
-    def google_region(self, uid):
-        """Probe without an account. YouTube's anonymous client region is a hint
-        about Google's view of this exit, not an account eligibility decision."""
+    def google_diagnose(self, uid):
+        """Probe without an account. Returns (userinfo_status, youtube_region).
+        YouTube's anonymous client region is a hint about Google's view of this
+        exit, not an account eligibility decision."""
         channel = self.pool.get()
+        userinfo_status = 0
+        region = ""
         try:
             self.pick(channel, uid)
             for host, path in (
@@ -326,8 +329,9 @@ class Core:
                     )
                     r = conn.getresponse()
                     if host == "www.googleapis.com":
+                        userinfo_status = r.status
                         if r.status != 401:
-                            return ""
+                            return userinfo_status, ""
                     elif r.status == 200:
                         buf = b""
                         while len(buf) < 512 * 1024:
@@ -337,14 +341,19 @@ class Core:
                             buf += part
                             match = re.search(rb'"gl"\s*:\s*"([A-Z]{2})"', buf)
                             if match:
-                                return match[1].decode("ascii")
+                                region = match[1].decode("ascii")
+                                break
                 finally:
                     conn.close()
-            return ""
+            return userinfo_status, region
         except (OSError, http.client.HTTPException, ValueError):
-            return ""
+            return userinfo_status, ""
         finally:
             self.pool.put(channel)
+
+    def google_region(self, uid):
+        status, region = self.google_diagnose(uid)
+        return region if status == 401 else ""
 
     def close(self):
         if self.process and self.process.poll() is None:
@@ -556,6 +565,249 @@ class Engine:
                     country_groups(current, [r[0] for r in results.values()])
 
                 self.store.edit(save)
+
+    def probe_node(self, uid):
+        with self.work:
+            if self.closed:
+                raise ValueError("代理服务已关闭")
+            db = self.store.snapshot()
+            if uid not in db["nodes"]:
+                raise ValueError("节点不存在")
+            if not self.core or self.core.process.poll() is not None:
+                self.replace(db)
+            country, ms = self.core.probe(uid)
+            checked = int(time.time())
+
+            def save(current):
+                if uid in current["nodes"]:
+                    current["nodes"][uid].update(country=country, ms=ms, checked=checked)
+                country_groups(current, [country])
+
+            self.store.edit(save)
+            return {
+                "id": uid,
+                "country": country,
+                "ms": ms,
+                "checked": checked,
+            }
+
+    def rotate(self, app):
+        with self.work:
+            if self.closed:
+                raise ValueError("代理服务已关闭")
+            db = self.store.snapshot()
+            if app not in db["apps"]:
+                raise ValueError("未知应用")
+            opts = db["apps"][app]
+            if not db["started"] or not opts["enabled"]:
+                raise ValueError("请先开启该应用的代理开关")
+            if opts.get("pin"):
+                raise ValueError("当前已固定单个节点，请在出口设置中切换")
+            if not self.core or self.core.process.poll() is not None:
+                self.replace(db)
+            core = self.core
+            nodes = db["nodes"]
+            group = db["groups"].get(opts["group"] or db["default"], {})
+            want = group.get("country", "")
+            current_uid = self.current.get(app)
+            ids = [
+                i
+                for i, n in nodes.items()
+                if group and in_group(n, i, group) and i != current_uid
+            ]
+            if not ids:
+                raise ValueError("当前分组没有其他候选节点")
+            ids.sort(
+                key=lambda i: (
+                    nodes[i].get("country") != want,
+                    nodes[i].get("hint") != want,
+                    nodes[i].get("ms") or 999999,
+                )
+            )
+            generation = self.generation
+            results = {}
+            need_google = app in ("agy", "ide") or (
+                app == "web" and db.get("browser_routing")
+            )
+            chosen = None
+            for start in range(0, len(ids), 3):
+                if self.stopping.is_set() or generation != self.generation:
+                    raise ValueError("配置已变更，请重试")
+                chunk = ids[start : start + 3]
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                    for uid, (country, ms) in zip(chunk, ex.map(core.probe, chunk)):
+                        results[uid] = (country, ms, int(time.time()))
+                candidates = [
+                    i
+                    for i in chunk
+                    if results[i][0] and (not want or results[i][0] == want)
+                ]
+                if need_google:
+                    for i in candidates:
+                        region = core.google_region(i)
+                        with self.lock:
+                            if generation == self.generation:
+                                self.google[i] = (
+                                    region,
+                                    time.monotonic() + (300 if region else 30),
+                                )
+                        if region and (not want or region == want):
+                            chosen = i
+                            break
+                else:
+                    chosen = next(iter(candidates), None)
+                if chosen:
+                    break
+            if results:
+
+                def save(current):
+                    for uid, (country, ms, t) in results.items():
+                        if uid in current["nodes"]:
+                            current["nodes"][uid].update(
+                                country=country, ms=ms, checked=t
+                            )
+                    country_groups(current, [r[0] for r in results.values()])
+
+                self.store.edit(save)
+            if not chosen:
+                raise ValueError("当前分组没有其他可用的已验证节点")
+            with self.lock:
+                if generation != self.generation:
+                    raise ValueError("配置已变更，请重试")
+                core.pick(app, chosen)
+                self.current[app] = chosen
+                self.verified[chosen] = time.monotonic()
+            country, ms, _ = results[chosen]
+            return {
+                "id": chosen,
+                "name": nodes[chosen]["name"],
+                "country": country,
+                "ms": ms,
+            }
+
+    def diagnose(self, app):
+        with self.work:
+            if self.closed:
+                raise ValueError("代理服务已关闭")
+            db = self.store.snapshot()
+            if app not in db["apps"]:
+                raise ValueError("未知应用")
+            opts = db["apps"][app]
+            group = db["groups"].get(opts["group"] or db["default"], {})
+            want = group.get("country", "")
+            nodes = db["nodes"]
+            candidates = [
+                i
+                for i, n in nodes.items()
+                if group and in_group(n, i, group) and (not opts["pin"] or opts["pin"] == i)
+            ]
+            uid = self.current.get(app)
+            need_google = app in ("agy", "ide") or (
+                app == "web" and db.get("browser_routing")
+            )
+            report = {
+                "app": app,
+                "name": APP_NAMES[app],
+                "port": opts["port"],
+                "started": db["started"],
+                "enabled": opts["enabled"],
+                "ready": bool(self.target(app)),
+                "nodeId": uid or "",
+                "nodeName": nodes.get(uid, {}).get("name", ""),
+                "groupName": group.get("name", ""),
+                "wantCountry": want,
+                "groupCandidates": len(candidates),
+                "exitCountry": "",
+                "latencyMs": 0,
+                "googleRequired": need_google,
+                "googleUserinfoStatus": 0,
+                "googleRegion": "",
+                "ok": False,
+                "summary": "",
+                "hint": "",
+            }
+            if not opts["enabled"]:
+                report["summary"] = "该应用代理未启用"
+                report["hint"] = "在概览页开启此应用的代理开关即可使用。"
+                return report
+            if not db["started"]:
+                report["summary"] = "全局代理已暂停"
+                report["hint"] = "点击右上角「恢复代理」以重新建立出口。"
+                return report
+            if not candidates:
+                report["summary"] = "当前分组没有匹配的候选节点"
+                report["hint"] = "请导入节点，或在出口设置中选择其他分组。"
+                return report
+            if not self.core or self.core.process.poll() is not None:
+                self.replace(db)
+            if not uid or uid not in nodes:
+                report["summary"] = "尚无通过验证的活跃出口"
+                report["hint"] = "点击「重新检测」等待验证完成，或放宽分组地区条件。"
+                return report
+            country, ms = self.core.probe(uid)
+            checked = int(time.time())
+            report["exitCountry"] = country
+            report["latencyMs"] = ms
+            if country:
+
+                def save(current):
+                    if uid in current["nodes"]:
+                        current["nodes"][uid].update(
+                            country=country, ms=ms, checked=checked
+                        )
+                    country_groups(current, [country])
+
+                self.store.edit(save)
+            if not country:
+                report["summary"] = "当前节点无法连通检测地址"
+                report["hint"] = "建议点击「换节点」或重新检测，切换至其他可用节点。"
+                return report
+            if want and country != want:
+                report["summary"] = f"实测出口为 {country}，与分组要求 {want} 不一致"
+                report["hint"] = "建议重新检测或更换同组其他节点。"
+                return report
+            if need_google:
+                status, region = self.core.google_diagnose(uid)
+                report["googleUserinfoStatus"] = status
+                report["googleRegion"] = region
+                with self.lock:
+                    self.google[uid] = (
+                        region if status == 401 else "",
+                        time.monotonic() + (300 if (status == 401 and region) else 30),
+                    )
+                if status != 401:
+                    report["summary"] = (
+                        f"Google 接口返回异常（HTTP {status or '超时'}）"
+                    )
+                    report["hint"] = (
+                        "请换用同组其他已验证节点重试；未携带凭据时预期返回 401。"
+                    )
+                    return report
+                if want and region and region != want:
+                    report["summary"] = (
+                        f"Google 匿名地区为 {region}，与目标 {want} 不一致"
+                    )
+                    report["hint"] = "建议换用 Google 地区一致的同组节点。"
+                    return report
+                if not region:
+                    report["summary"] = "已连通 Google 接口，但未能识别匿名地区"
+                    report["hint"] = "如遇资格或区域限制，建议换用同组其他节点。"
+                    return report
+            with self.lock:
+                if self.current.get(app) == uid:
+                    self.verified[uid] = time.monotonic()
+            report["ready"] = bool(self.target(app))
+            report["ok"] = True
+            report["summary"] = (
+                f"链路正常 · 实测 {country} · {ms} ms"
+                + (
+                    f" · Google {report['googleRegion']}"
+                    if report["googleRegion"]
+                    else ""
+                )
+            )
+            report["hint"] = "本机入口和上游出口均通过验证；如客户端仍异常，请确认是从面板入口启动。"
+            return report
 
     def close(self):
         self.stopping.set()

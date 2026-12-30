@@ -57,6 +57,7 @@ def initial():
         ide_shortcut=None,
         links={},
         legacy_port=False,
+        recent_dirs=[],
     )
 
 
@@ -106,6 +107,19 @@ def country_groups(db, countries):
             )
 
 
+def prune_stale_refs(db):
+    nodes = db["nodes"]
+    sources = db["sources"]
+    for opt in db["apps"].values():
+        if opt.get("pin") and opt["pin"] not in nodes:
+            opt["pin"] = ""
+    for g in db["groups"].values():
+        if g.get("members") is not None:
+            g["members"] = [uid for uid in g["members"] if uid in nodes]
+        if g.get("source") and g["source"] not in sources:
+            g["source"] = ""
+
+
 def merge_source(db, sid, source, selected, partial=False):
     if not selected:
         raise ValueError("未选中有效节点，原配置已保留")
@@ -131,6 +145,7 @@ def merge_source(db, sid, source, selected, partial=False):
                 if not n["sources"]:
                     del db["nodes"][uid]
     db["sources"][sid] = {**source, "updated": int(time.time())}
+    prune_stale_refs(db)
     country_groups(db, [n.get("hint", "") for n in db["nodes"].values()])
 
 

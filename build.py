@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 from build_core import build_core
+from version import VERSION
 
 ROOT = Path(__file__).resolve().parent
 os.chdir(ROOT)
@@ -122,14 +123,18 @@ def build():
                     shutil.copyfile(
                         src, notices / (project + "-" + str(index) + "-" + file.name)
                     )
-    for filename in ("README.md", "LICENSE", "THIRD_PARTY.md"):
-        shutil.copyfile(filename, DIST / filename)
+    for filename in ("README.md", "LICENSE", "THIRD_PARTY.md", "CHANGELOG.md"):
+        if Path(filename).is_file():
+            shutil.copyfile(filename, DIST / filename)
+    setup_source = (ROOT / "Setup.cs").read_text(encoding="utf-8")
+    if f'Version="{VERSION}"' not in setup_source:
+        raise ValueError(f"Setup.cs version does not match version.py ({VERSION})")
     archive = ROOT / "build/payload.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as bundle:
         for file in sorted(DIST.rglob("*")):
             if file.is_file():
                 bundle.write(file, file.relative_to(DIST).as_posix())
-    setup = OUT / "AppRoute-Setup-1.0.3-x64.exe"
+    setup = OUT / f"AppRoute-Setup-{VERSION}-x64.exe"
     compile_cs("Setup.cs", setup, *refs, "/resource:" + str(archive) + ",payload")
     digest = hashlib.file_digest(setup.open("rb"), "sha256").hexdigest()
     (OUT / "SHA256.txt").write_text(digest + "  " + setup.name + "\n", encoding="ascii")

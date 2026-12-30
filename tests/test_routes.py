@@ -9,10 +9,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import App
-from catalog import parse
+from catalog import guess_country, parse
 from engine import own_peer
 from main import listen
 from storage import Store
+from version import VERSION
 
 
 class Routes(unittest.TestCase):
@@ -184,3 +185,110 @@ class Routes(unittest.TestCase):
         previous.process.wait(5)
         self.app.refresh()
         self.assertIsNot(previous, self.app.engine.core)
+
+    def test_delete_nodes_cleans_stale_pins_and_group_members(self):
+        preview = self.app.import_preview(
+            {
+                "kind": "paste",
+                "text": "http://127.0.0.1:1#Tokyo\nhttp://127.0.0.1:2#Osaka",
+            }
+        )
+        ids = [n["id"] for n in preview["nodes"]]
+        self.app.commit(preview["ticket"], ids)
+        self.app.pending.result(15)
+        self.app.action(
+            {
+                "op": "group",
+                "id": "manual-jp",
+                "group": {"name": "手动日本", "country": "JP", "members": ids},
+            }
+        )
+        self.app.action({"op": "route", "app": "web", "group": "manual-jp", "pin": ids[0]})
+        self.app.action({"op": "deleteNodes", "ids": [ids[0]]})
+        self.app.pending.result(15)
+        snap = self.store.snapshot()
+        self.assertNotIn(ids[0], snap["nodes"])
+        self.assertIn(ids[1], snap["nodes"])
+        self.assertEqual(snap["apps"]["web"]["pin"], "")
+        self.assertEqual(snap["groups"]["manual-jp"]["members"], [ids[1]])
+        # Stale IDs in batch mark must not raise KeyError.
+        self.app.action({"op": "mark", "ids": [ids[0], ids[1]], "favorite": True})
+        self.assertTrue(self.store.snapshot()["nodes"][ids[1]]["favourite"])
+
+    def test_probe_rotate_and_diagnose(self):
+        preview = self.app.import_preview(
+            {
+                "kind": "paste",
+                "text": "http://127.0.0.1:1#Tokyo-A\nhttp://127.0.0.1:2#Tokyo-B",
+            }
+        )
+        ids = [n["id"] for n in preview["nodes"]]
+        self.app.commit(preview["ticket"], ids)
+        self.app.pending.result(15)
+        e = self.app.engine
+        core = e.core
+        with patch.object(core, "probe", return_value=("JP", 42)):
+            probed = self.app.action({"op": "probeNode", "id": ids[0]})
+        self.assertEqual(probed["country"], "JP")
+        self.assertEqual(probed["ms"], 42)
+        self.store.edit(
+            lambda d: (
+                d.update(started=True),
+                d["apps"]["web"].update(enabled=True),
+                d["apps"]["ide"].update(enabled=True),
+            )
+        )
+        with (
+            patch.object(core, "probe", return_value=("JP", 35)),
+            patch.object(core, "google_region", return_value="JP"),
+        ):
+            e.refresh()
+        first = e.current["web"]
+        other = ids[1] if first == ids[0] else ids[0]
+        with patch.object(core, "probe", return_value=("JP", 28)):
+            rotated = self.app.action({"op": "rotate", "app": "web"})
+        self.assertEqual(rotated["id"], other)
+        self.assertEqual(e.current["web"], other)
+        # Pinned app should refuse rotation with a clear message.
+        self.store.edit(lambda d: d["apps"]["web"].update(pin=other))
+        with self.assertRaises(ValueError):
+            self.app.action({"op": "rotate", "app": "web"})
+        with (
+            patch.object(core, "probe", return_value=("JP", 31)),
+            patch.object(core, "google_diagnose", return_value=(401, "JP")),
+        ):
+            diag = self.app.action({"op": "diagnose", "app": "ide"})
+        self.assertTrue(diag["ok"])
+        self.assertEqual(diag["googleUserinfoStatus"], 401)
+        self.assertEqual(diag["googleRegion"], "JP")
+        with (
+            patch.object(core, "probe", return_value=("JP", 31)),
+            patch.object(core, "google_diagnose", return_value=(403, "")),
+        ):
+            bad_diag = self.app.action({"op": "diagnose", "app": "ide"})
+        self.assertFalse(bad_diag["ok"])
+        self.assertEqual(bad_diag["googleUserinfoStatus"], 403)
+
+    def test_version_recent_dirs_country_hints_and_error_surface(self):
+        status, dash = self.call(token=self.app.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(dash["version"], VERSION)
+        self.assertEqual(dash["recentDirs"], [])
+        project = Path(self.tmp.name) / "my-proj"
+        project.mkdir()
+        with patch("app.windows.launch") as mock_launch:
+            self.app.action({"op": "launch", "app": "gemini", "directory": str(project)})
+            mock_launch.assert_called_once()
+        self.assertEqual(self.app.dashboard()["recentDirs"], [str(project.resolve())])
+        # Verify numeric-leading authored ValueError (e.g. 17890 port conflict) is surfaced.
+        with patch.object(self.app.engine, "set_legacy", side_effect=OSError("in use")):
+            code, body = self.call(
+                {"op": "legacyPort", "enabled": True}, self.app.token
+            )
+        self.assertEqual(code, 400)
+        self.assertIn("17890", body["error"])
+        # Verify extended country hints.
+        self.assertEqual(guess_country("狮城高速节点"), "SG")
+        self.assertEqual(guess_country("法兰克福 01"), "DE")
+        self.assertEqual(guess_country("圣何塞原生"), "US")
+        self.assertEqual(guess_country("首尔 BGP"), "KR")
